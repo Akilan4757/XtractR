@@ -1059,4 +1059,43 @@ flowchart TB
 
     PARITY -.->|"checks math parity"| V_SEAL
     SUITE -.->|"exercises A–J in Linux Docker"| OUT_OK
+
+    %% ── COLOR PALETTE (HIGH-CONTRAST FOR LIGHT & DARK GITHUB THEMES) ───────
+    style ATOM   fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe
+    style ENV    fill:#1e293b,stroke:#64748b,stroke-width:2px,color:#f1f5f9
+    style CRYPTO fill:#2e1065,stroke:#a855f7,stroke-width:2px,color:#f3e8ff
+    style SRC    fill:#172554,stroke:#3b82f6,stroke-width:2px,color:#dbeafe
+    style BASE   fill:#083344,stroke:#06b6d4,stroke-width:2px,color:#cffafe
+    style PLUG   fill:#042f2e,stroke:#14b8a6,stroke-width:2px,color:#ccfbf1
+    style DB     fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#e0e7ff
+    style PROC   fill:#422006,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    style EXP    fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fee2e2
+    style VER    fill:#052e16,stroke:#22c55e,stroke-width:2px,color:#dcfce7
+    style TST    fill:#3b0764,stroke:#ec4899,stroke-width:2px,color:#fce7f3
+
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+
+    class CJSON,MERKLE,SYSROOT,TIME cAtom
+    class DOCKER,CLI,MBOOT cEnv
+    class PW,KEYGEN,PRIV,PUB,CERT,FP_HEX cCrypto
+    class RAW,VFS,META_SRC cSrc
+    class WALK,FHASH,B_ERR cBase
+    class DISC,REHASH,WORKER,P_MSG,P_DEV,P_ACT,VAL cPlug
+    class T_META,T_PROF,T_REG,T_AUDIT,T_BASE,T_ART,T_RUN,T_LOG,JSONL,CHAIN_SEQ cDb
+    class TL,TL_OUT,CORR,REP cProc
+    class RM_TSR,TOCTOU,SNAP,MR_E,MR_A,MR_L,MR_S,BLD,SEAL,TSA,SIGS,MAN,ZIP cExp
+    class V0,V_PIN,V_REQ,V_MAN,V_SIG,V_LED,V_SEAL,V_TSA cVer
+    class OUT_OK cPass
+    class PARITY,SUITE cTest
 ```
