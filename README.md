@@ -30,7 +30,7 @@ Every custody action is logged in a dual hash-chained ledger (`case.db` + `case_
 
 | Feature | Description |
 |---|---|
-| 🔗 **Merkle-Chained Custody Ledger** | Dual-ledger system (SQLite `custody_events` + `case_custody_ledger.jsonl`) with hash-linked event chains — any modification breaks the chain |
+| 🔗 **Merkle-Chained Custody Ledger** | Dual-ledger system (SQLite `custody_events` + `case_custody_ledger.jsonl`) with hash-linked event chains — editing a row breaks the chain, and the Ed25519 signature plus pinned fingerprint catch a recomputed chain |
 | 🛡️ **Cryptographic Sealing** | Ed25519 digital signatures (embedded in `seal.json` + detached `.sig` files) and optional RFC 3161 timestamp request over finished `seal.json` bytes (token presence only — not validated by verifier) |
 | 🗂️ **Virtual File System** | Read-only VFS abstraction supporting raw directories, ZIP/TAR archives, and E01/RAW disk images (when `pytsk3` is installed) |
 | 🔌 **Process-Isolated Plugin Engine** | 13 forensic plugins run in separate processes; each plugin `.py` file is re-hashed in the parent process before execution |
@@ -212,6 +212,13 @@ python3 xtractr_verify.py verify ./unzipped_bundle \
   --pub-key ./unzipped_bundle/investigator.pub \
   --expect-fingerprint <sha256-fingerprint>
 
+# Pass --working-case only when verifying an unexported working case directory
+# (allows top-level keys/ and exports/). Do NOT pass it for unzipped bundles.
+python3 xtractr_verify.py verify ./cases/my_case \
+  --pub-key ./cases/my_case/investigator.pub \
+  --expect-fingerprint <sha256-fingerprint> \
+  --working-case
+
 # Integrity-only check when no out-of-band fingerprint is available
 # Prints: INTERNALLY CONSISTENT; SIGNER UNAUTHENTICATED
 python3 xtractr_verify.py verify ./unzipped_bundle \
@@ -230,8 +237,9 @@ python3 xtractr_verify.py self-test
 # Build image
 docker build -t xtractr:latest .
 
-# Run CLI (ENTRYPOINT is python main.py)
-docker run --rm --env-file .env.forensic \
+# Run CLI interactively (ENTRYPOINT is python main.py; -it allows passphrase prompt)
+# For non-interactive runs, omit -it and pass --passphrase <value>
+docker run --rm -it --env-file .env.forensic \
   -v /path/to/evidence:/evidence:ro \
   -v /path/to/output:/output \
   xtractr:latest init --case-id CASE_001 --output /output/case --investigator-name "Officer"
@@ -239,9 +247,11 @@ docker run --rm --env-file .env.forensic \
 # Run test suite inside container
 docker run --rm --entrypoint make xtractr:latest test
 
-# Run standalone verifier inside container
-docker run --rm --entrypoint python xtractr:latest \
-  xtractr_verify.py verify /output/case --expect-fingerprint <sha256-fingerprint>
+# Verify an unzipped, exported bundle (strict by default; rejects keys/ and exports/)
+docker run --rm \
+  -v /path/to/unzipped_bundle:/bundle:ro \
+  --entrypoint python xtractr:latest \
+  xtractr_verify.py verify /bundle --expect-fingerprint <sha256-fingerprint>
 ```
 
 ---
@@ -511,7 +521,7 @@ flowchart TD
     S3A["Step 3a: Verify manifest.json.sig (hex Ed25519)"]
     FAIL_MSIG(["FAIL — Exit 11"])
 
-    S3B["Step 3b: Verify manifest.json Hashes<br/>+ Walk Directory for Unlisted Files<br/>(ignores only top-level keys/ and exports/)"]
+    S3B["Step 3b: Verify manifest.json Hashes<br/>+ Walk Directory for Unlisted Files<br/>(strict by default; --working-case skips keys/ and exports/)"]
     FAIL_MHASH(["FAIL — Exit 10"])
 
     S4["Step 4: Verify Required Artifact Signatures<br/>case.db.sig, seal.json.sig, report.html.sig"]
@@ -690,7 +700,7 @@ flowchart TD
     A5["Edit report.html &amp; delete manifest/sigs"] --> G5["Required file/sig check -> Exit 10 / 11<br/>(test_security_phase1.py)"]
     A6["Delete manifest.json, report.html, or JSONL ledger"] --> G6["Required file check -> Exit 10<br/>(test_security_phase1.py)"]
     A7["Delete manifest.json.sig, case.db.sig, seal.json.sig, or report.html.sig"] --> G7["Required sig check -> Exit 11<br/>(test_security_phase1.py)"]
-    A8["Plant unlisted top-level or nested file"] --> G8["Directory walk vs manifest -> Exit 10<br/>(test_security_phase1.py)"]
+    A8["Plant unlisted file (root, subdir, exports/, or keys/)"] --> G8["Directory walk vs manifest -> Exit 10<br/>(strict by default; test_security_phase1.py)"]
     A9["Wrong fingerprint or neither pin flag supplied"] --> G9["Signer pin check -> Exit 11<br/>(test_security_phase1.py)"]
     A10["Mutate or reorder derived_artifacts in case.db"] --> G10["artifact_root mismatch -> Exit 10<br/>(test_mutation.py)"]
     A11["Modify custody_events row in case.db"] --> G11["Hash chain + log_root + JSONL check<br/>(test_mutation.py, test_phase15.py, test_database.py, test_jsonl_ledger.py, test_ledger.py)"]

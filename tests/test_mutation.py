@@ -109,7 +109,7 @@ def _run_verify(case_dir, pub_key_path, expected_fingerprint=None):
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
 
-    cmd = [sys.executable, verify_script, "verify", case_dir, "--pub-key", pub_key_path]
+    cmd = [sys.executable, verify_script, "verify", case_dir, "--pub-key", pub_key_path, "--working-case"]
     if expected_fingerprint:
         cmd.extend(["--expect-fingerprint", expected_fingerprint])
     else:

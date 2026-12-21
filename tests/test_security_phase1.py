@@ -165,13 +165,30 @@ class TestUnlistedFilesRejected:
         res = _run_verify(extracted, extracted / "investigator.pub", ["--expect-fingerprint", info["fingerprint"]])
         assert res.returncode == 10, f"Expected 10, got {res.returncode}\n{res.stdout}"
 
-    def test_working_case_dir_ignores_keys_and_exports(self, tmp_path):
+    @pytest.mark.parametrize("dirname", ["exports", "keys"])
+    def test_planted_file_in_exports_or_keys_exits_10(self, tmp_path, dirname):
+        info = _make_clean_case(tmp_path)
+        extracted = _extract_bundle(info["bundle_path"], tmp_path / "ext")
+        planted_dir = extracted / dirname
+        planted_dir.mkdir()
+        (planted_dir / "rogue.txt").write_text("planted", encoding="utf-8")
+        res = _run_verify(extracted, extracted / "investigator.pub", ["--expect-fingerprint", info["fingerprint"]])
+        assert res.returncode == 10, f"Expected 10 for file planted in {dirname}/, got {res.returncode}\n{res.stdout}"
+
+    def test_working_case_dir_requires_flag_for_keys_and_exports(self, tmp_path):
         info = _make_clean_case(tmp_path)
         # case_dir contains keys/ and exports/
         assert (info["case_dir"] / "keys").is_dir()
         assert (info["case_dir"] / "exports").is_dir()
-        res = _run_verify(info["case_dir"], info["pub_key"], ["--expect-fingerprint", info["fingerprint"]])
-        assert res.returncode == 0, f"Expected 0, got {res.returncode}\n{res.stdout}\n{res.stderr}"
+        # Strict by default: rejects keys/ and exports/
+        res_strict = _run_verify(info["case_dir"], info["pub_key"], ["--expect-fingerprint", info["fingerprint"]])
+        assert res_strict.returncode == 10, f"Expected 10 without --working-case, got {res_strict.returncode}\n{res_strict.stdout}"
+        # Explicit --working-case skips top-level keys/ and exports/
+        res_wc = _run_verify(
+            info["case_dir"], info["pub_key"],
+            ["--expect-fingerprint", info["fingerprint"], "--working-case"]
+        )
+        assert res_wc.returncode == 0, f"Expected 0 with --working-case, got {res_wc.returncode}\n{res_wc.stdout}\n{res_wc.stderr}"
 
 
 # ── 3. Full TOCTOU check ─────────────────────────────────────────────────────

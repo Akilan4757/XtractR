@@ -640,6 +640,7 @@ def main():
     verify_parser.add_argument("--strict", action="store_true", help="Strict mode: reject expired certificates")
     verify_parser.add_argument("--expect-fingerprint", required=False, help="Expected SHA-256 fingerprint of investigator public key (DER)")
     verify_parser.add_argument("--allow-unpinned", action="store_true", help="Allow verification without an out-of-band fingerprint pin (unauthenticated)")
+    verify_parser.add_argument("--working-case", action="store_true", help="Allow top-level keys/ and exports/ when verifying a working case directory")
 
     # Legacy: xtractr_verify.py --case-dir <dir> --pub-key <path>
     parser.add_argument("--case-dir", help="Path to case directory (legacy)")
@@ -648,6 +649,7 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Strict mode: reject expired certificates")
     parser.add_argument("--expect-fingerprint", required=False, help="Expected SHA-256 fingerprint of investigator public key (DER)")
     parser.add_argument("--allow-unpinned", action="store_true", help="Allow verification without an out-of-band fingerprint pin (unauthenticated)")
+    parser.add_argument("--working-case", action="store_true", help="Allow top-level keys/ and exports/ when verifying a working case directory")
 
     args = parser.parse_args()
 
@@ -659,6 +661,7 @@ def main():
         strict = args.strict
         expected_fingerprint = args.expect_fingerprint
         allow_unpinned = args.allow_unpinned
+        working_case = args.working_case
     elif args.case_dir and (args.pub_key or args.cert):
         case_dir = args.case_dir
         pub_key = args.pub_key
@@ -666,6 +669,7 @@ def main():
         strict = getattr(args, 'strict', False)
         expected_fingerprint = getattr(args, 'expect_fingerprint', None)
         allow_unpinned = getattr(args, 'allow_unpinned', False)
+        working_case = getattr(args, 'working_case', False)
     else:
         parser.print_help()
         sys.exit(1)
@@ -822,14 +826,14 @@ def main():
             print_result("Bundle Content Corruption Detected!", "RED")
             sys.exit(EXIT_MERKLE_MISMATCH)
 
-        # Reject unlisted files (ignore only keys/ and exports/ when verifying a working case dir)
+        # Reject unlisted files (strict by default; ignore top-level keys/ and exports/ only with --working-case)
         allowed_rel = {p.replace("\\", "/") for p in manifest_files.keys()} | {
             "manifest.json",
             "manifest.json.sig",
         }
         unlisted = []
         for root, dirs, files in os.walk(case_dir):
-            if os.path.abspath(root) == os.path.abspath(case_dir):
+            if working_case and os.path.abspath(root) == os.path.abspath(case_dir):
                 dirs[:] = [d for d in dirs if d not in ("keys", "exports")]
             for fname in files:
                 abs_path = os.path.join(root, fname)

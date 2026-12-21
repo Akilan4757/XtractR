@@ -1,14 +1,15 @@
 # =============================================================================
 # XtractR Dockerfile — Reproducible Forensic Build
 # =============================================================================
-# Produces a deterministic, minimal container for court-admissible analysis.
+# Produces a deterministic, minimal container for forensic analysis.
 #
 # Build:  docker build -t xtractr:latest .
 # Test:   docker run --rm --entrypoint make xtractr:latest test
-# Run:    docker run --rm -v /evidence:/evidence:ro -v /output:/output \
+# Run:    docker run --rm -it -v /evidence:/evidence:ro -v /output:/output \
 #           xtractr:latest init --case-id CASE_001 --output /output/case_001 --investigator-name "Officer"
-# Verify: docker run --rm --entrypoint python xtractr:latest \
-#           xtractr_verify.py verify /output/case_001 --expect-fingerprint <sha256>
+#         (pass --passphrase <pw> for non-interactive runs)
+# Verify: docker run --rm -v /path/to/unzipped_bundle:/bundle:ro --entrypoint python xtractr:latest \
+#           xtractr_verify.py verify /bundle --expect-fingerprint <sha256>
 # =============================================================================
 
 # --- Stage 1: Base ---
