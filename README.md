@@ -296,7 +296,7 @@ See [LICENSE](LICENSE) for full terms. You may use this software for personal, n
 
 ## System, Evidence & Integrity Graphs
 
-All 11 graphs below match the actual CLI codebase after the security, test, and Docker fixes.
+All 12 graphs below match the actual CLI codebase after the security, test, and Docker fixes.
 
 ### Table of Contents
 
@@ -311,6 +311,7 @@ All 11 graphs below match the actual CLI codebase after the security, test, and 
 9. [End-to-End Case Lifecycle State Machine](#9-end-to-end-case-lifecycle-state-machine)
 10. [RFC 3161 Timestamping (TSA) Flow](#10-rfc-3161-timestamping-tsa-flow)
 11. [Test Suite & Verification Parity Graph](#11-test-suite--verification-parity-graph)
+12. [Master End-to-End Architecture Graph (Atomic → System → Verification)](#12-master-end-to-end-architecture-graph-atomic--system--verification)
 
 ---
 
@@ -867,4 +868,177 @@ flowchart TD
     T_LEDGER -->|"SQLite + JSONL hash chains"| CORE
     T_SEC -->|"TOCTOU, pinning, unlisted files, tamper detection"| VER
     T_SYS -->|"VFS backends, 254 golden artifacts, determinism, CLI E2E"| CORE
+```
+
+---
+
+### 12. Master End-to-End Architecture Graph (Atomic → System → Verification)
+
+Connects all 11 graphs into a single view — from individual bytes, fields, and hash formulas (atomic layer) through runtime execution, dual ledger, cryptographic sealing, exported bundle, independent verification, and test coverage (system layer).
+
+```mermaid
+flowchart TB
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER A — ENVIRONMENT & RUNTIME CONTAINER
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph ENV["A. Runtime &amp; Deterministic Environment"]
+        DOCKER["Dockerfile (python:3.13-slim, non-root xtractr)<br/>ENTRYPOINT: python main.py<br/>PYTHONHASHSEED=0 | LC_ALL=C | TZ=UTC"]
+        CLI["main.py CLI (init | ingest | scan | run-plugins | process | report | export)"]
+        CODE_HASH["core/environment.py: compute_tool_hash()<br/>Merkle root of core/*.py + plugins/*.py"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER B — IDENTITY & CRYPTOGRAPHIC TRUST ANCHOR (GRAPH 4)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph CRYPTO["B. Identity &amp; Key Lifecycle (Graph 4 — core/crypto.py)"]
+        PW["--passphrase or getpass prompt"]
+        KEYGEN["Ed25519 Keypair Generation"]
+        PRIV["keys/investigator.pem<br/>PKCS8 PEM + BestAvailableEncryption (0600)"]
+        PUB["keys/investigator.pub<br/>SPKI PEM"]
+        CERT["keys/investigator.crt<br/>Self-signed X.509 (5-yr validity)"]
+        FP_HEX["Out-of-Band Fingerprint Pin<br/>SHA-256(DER SPKI bytes)<br/>Printed by main.py init"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER C — EVIDENCE SOURCE & VIRTUAL FILESYSTEM (GRAPH 1)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph SRC["C. External Evidence Source &amp; Read-Only VFS (Graph 1)"]
+        RAW["External Directory / .zip / .tar / .dd / .raw / .img / .e01<br/>(NEVER copied into case dir or ZIP bundle)"]
+        VFS["core/ingest.py: get_vfs(source_path)<br/>DirectoryVFS | ArchiveVFS | TskVFS"]
+        META_SRC["case_metadata.source_path = abspath(source)"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER D — ATOMIC HASHING & BASELINE
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph BASE["D. Baseline Snapshot (core/baseline.py)"]
+        WALK["vfs.walk('') -> path, size, mtime"]
+        FILE_HASH["hash_file(stream) -> SHA-256 hex (64 chars)"]
+        T_BASE[("case.db: baseline_files<br/>(path, size, mtime, sha256)")]
+        B_ERR["BASELINE_ERROR logged on read failure"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER E — PROCESS-ISOLATED PLUGINS (GRAPH 7)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph PLUG["E. Plugin Execution Engine (Graph 7 — core/plugin_engine.py)"]
+        DISC["Sorted discovery (13 plugins)<br/>SHA-256 saved in _plugin_hashes"]
+        REHASH["Parent-Process TOCTOU Re-Hash (L260-L280)<br/>mismatch -> status='TAMPERED' + PLUGIN_SOURCE_TAMPERED"]
+        WORKER["Child Process (ProcessPoolExecutor, max_workers=1)<br/>Unix setrlimit: 512 MB | 30s CPU | 45s wall<br/>Caps: 100,000 artifacts | 100 MB JSON"]
+        P13["13 Plugins:<br/>accounts, calllog, chrome_history, contacts, email,<br/>instagram, installed_apps, location, media_scanner,<br/>sms, telegram, whatsapp_detector, whatsapp"]
+        VAL["core/artifact_validator.py<br/>validate_artifact_batch()"]
+        T_ART[("case.db: derived_artifacts<br/>(execution_id, artifact_type, source_path,<br/>sha256, plugin_name, plugin_version,<br/>timestamp_utc, details, actor; output_path=NULL)")]
+        T_RUN[("case.db: plugin_runs<br/>(execution_id, plugin_name, plugin_source_hash,<br/>start_time, end_time, status, artifacts_count, error_msg)")]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER F — TIMELINE, CORRELATION & REPORT (GRAPH 8)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph PROC["F. Processing &amp; Reporting (Graph 8)"]
+        TL["core/timeline.py: TimelineEngine<br/>Sort: (timestamp, type, source, actor)"]
+        TL_OUT["timeline.json + timeline.csv<br/>(CSV details truncated to 500 chars)"]
+        CORR["core/correlation.py: CorrelationEngine<br/>(in-memory dict only — NO file written)"]
+        REP["core/reporting/generator.py<br/>Queries case.db directly -> report.html"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER G — ATOMIC DUAL CUSTODY LEDGER (GRAPH 5)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph LEDGER["G. Dual Hash-Chained Custody Ledger (Graph 5 — core/database.py)"]
+        GEN["GENESIS_HASH_0000...0000"]
+        CHAIN["Atomic Event Hash Formula:<br/>SHA-256(ts|action|details|source_hash|prev_hash|actor)<br/>CASE_INIT -> ENVIRONMENT_HASH -> EVIDENCE_ACQUIRED -> BASELINE_COMPLETE<br/>-> [error events] -> PROCESSING_COMPLETE -> REPORT_GENERATED<br/>-> TOCTOU_VERIFIED -> TSA_REQUESTED"]
+        T_LOG[("case.db: custody_events")]
+        JSONL["case_custody_ledger.jsonl<br/>(append-only twin, flush + fsync)"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER H — EXPORT, FAIL-CLOSED TOCTOU, MERKLE SEAL & TSA (GRAPHS 1, 2, 10)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph EXP["H. Export, Sealing &amp; TSA Pipeline (core/export.py + core/tsa.py)"]
+        RM_TSR["Delete stale seal_tsa.tsr"]
+        TOCTOU["Fail-Closed Pre-Export Guard:<br/>1. 0 BASELINE_ERROR rows<br/>2. source_path present &amp; VFS opens<br/>3. check_drift(): 0 modified, 0 missing, 0 new<br/>(failure -> TOCTOU_TAMPER_DETECTED, Exit 10)"]
+        SNAP["Read-Only DB Snapshot<br/>(NO custody_events written after this point)"]
+        MR_E["evidence_root = Merkle(sorted baseline_files.sha256)"]
+        MR_A["artifact_root = Merkle(hash_artifact(derived_artifacts))"]
+        MR_L["log_root = Merkle(SHA256(canonical_json(custody_events)))"]
+        MR_S["system_root = SHA-256(artifact_root || log_root)"]
+        BLD["build_hash = SHA-256(canonical_json(parser_version_manifest))"]
+        SEAL["seal.json<br/>(roots + counts + tool/schema version +<br/>execution_id + fingerprint + Base64 Ed25519 signature)"]
+        TSA["TSAClient().request_timestamp(seal_bytes)<br/>SHA-256(seal_bytes) -> DER TimeStampReq<br/>POST https://freetsa.org/tsr (15s timeout)<br/>-> seal_tsa.tsr (optional)"]
+        SIGS["Detached Hex Ed25519 .sig Files:<br/>case.db.sig | seal.json.sig | report.html.sig<br/>case_custody_ledger.jsonl.sig"]
+        MAN["manifest.json + manifest.json.sig<br/>(SHA-256 map of every packed file)"]
+        ZIP["Exported Bundle:<br/>&lt;case_id&gt;_xtractr_bundle_&lt;ts&gt;.zip<br/>(NO raw evidence files inside)"]
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER I — INDEPENDENT STRICT VERIFIER (GRAPH 3)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph VER["I. Independent Verification (Graph 3 — xtractr_verify.py)"]
+        V0["0. Resolve pubkey (--pub-key / --cert / auto-detect)<br/>1. Require case.db &amp; seal.json (Exit 1)<br/>2. PRAGMA integrity_check == 'ok' (Exit 1)"]
+        V_PIN["2b. Signer Pin Check:<br/>--expect-fingerprint match -> Authenticated<br/>--allow-unpinned -> Unauthenticated warning<br/>neither or mismatch -> Exit 11"]
+        V_REQ["3. Require manifest.json, report.html, JSONL (Exit 10)<br/>Require manifest/case.db/seal/report .sig (Exit 11)"]
+        V_MAN["3a-b. Verify manifest.json.sig (Exit 11)<br/>Verify every manifest SHA-256 (Exit 10)<br/>Strict walk: reject ANY unlisted file incl. keys/ &amp; exports/<br/>(--working-case skips keys/ &amp; exports/)"]
+        V_SIG["4. Verify case.db.sig, seal.json.sig, report.html.sig (Exit 11)"]
+        V_LED["5-5b. Verify custody hash chain (Exit 10)<br/>Cross-check JSONL vs SQLite all fields (Exit 14)"]
+        V_SEAL["6. verify_merkle_seal():<br/>schema (12) | roots &amp; counts (10) |<br/>fingerprint (11) | build_hash (13) | seal sig (11)"]
+        V_TSA["7. seal_tsa.tsr presence/size notice<br/>(NOT cryptographically verified)"]
+        OUT_OK(["Exit 0: VERIFICATION SUCCESSFUL<br/>or INTERNALLY CONSISTENT; SIGNER UNAUTHENTICATED"])
+    end
+
+    %% ══════════════════════════════════════════════════════════════════════
+    %% LAYER J — TESTS & PARITY (GRAPHS 6 & 11)
+    %% ══════════════════════════════════════════════════════════════════════
+    subgraph TST["J. Verification Assurance &amp; Tests (Graphs 6 &amp; 11)"]
+        PARITY["xtractr_verify.py self-test<br/>(14 parity checks vs core/integrity.py)"]
+        SUITE["pytest tests/ (15 test_*.py, 90 tests)<br/>Verified in Linux Docker + Python 3.13<br/>(254 golden artifacts, determinism, TOCTOU, pinning, tampering)"]
+    end
+
+    %% ── CONNECTIONS ────────────────────────────────────────────────────────
+    DOCKER --> CLI
+    CLI -->|"init"| KEYGEN & CODE_HASH
+    PW --> KEYGEN --> PRIV & PUB & CERT
+    PUB --> FP_HEX
+
+    CLI -->|"ingest"| META_SRC
+    RAW -.->|"read-only"| VFS
+    META_SRC --> VFS
+
+    CLI -->|"scan"| WALK --> FILE_HASH --> T_BASE
+    WALK -.->|"on read error"| B_ERR --> CHAIN
+
+    CLI -->|"run-plugins"| DISC --> REHASH --> WORKER --> P13 --> VAL --> T_ART
+    VFS --> P13
+    REHASH & WORKER --> T_RUN
+    REHASH -.->|"on tamper"| CHAIN
+
+    CLI -->|"process"| TL --> TL_OUT
+    T_ART --> TL & CORR
+    CLI -->|"report"| REP
+    T_ART & T_LOG & T_BASE --> REP
+
+    GEN --> CHAIN --> T_LOG & JSONL
+    CODE_HASH --> CHAIN
+    T_LOG <-->|"exact twin"| JSONL
+
+    CLI -->|"export"| RM_TSR --> TOCTOU
+    T_BASE & VFS & B_ERR --> TOCTOU
+    TOCTOU -->|"pass"| CHAIN
+    CHAIN --> SNAP
+    T_BASE --> MR_E
+    T_ART --> MR_A
+    T_LOG --> MR_L
+    MR_A & MR_L --> MR_S
+    T_RUN --> BLD
+    MR_E & MR_A & MR_L & MR_S & BLD & FP_HEX --> SEAL
+    PRIV -->|"sign"| SEAL & SIGS & MAN
+    SEAL -->|"raw seal.json bytes"| TSA
+    SEAL & T_LOG & T_BASE & REP & TL_OUT & JSONL & PUB & CERT & TSA -.-> SIGS
+    SIGS & TL_OUT & TSA & PUB & CERT & JSONL & REP & T_LOG & SEAL --> MAN --> ZIP
+
+    ZIP -->|"unzipped bundle"| V0
+    FP_HEX -.->|"out-of-band"| V_PIN
+    V0 --> V_PIN --> V_REQ --> V_MAN --> V_SIG --> V_LED --> V_SEAL --> V_TSA --> OUT_OK
+
+    PARITY -.->|"checks math parity"| V_SEAL
+    SUITE -.->|"exercises A–I end-to-end"| OUT_OK
 ```
