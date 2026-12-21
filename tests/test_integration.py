@@ -35,29 +35,41 @@ def test_full_lifecycle_cli(case_env):
         return res
 
     # 1. Init
-    run_cmd(["init", "--case-id", "TEST_CASE_001", "--output", case_dir, "--investigator-name", "Test Investigator"])
+    test_pw = "test_passphrase_integration"
+    init_res = run_cmd([
+        "init", "--case-id", "TEST_CASE_001", "--output", case_dir,
+        "--investigator-name", "Test Investigator", "--passphrase", test_pw
+    ])
     assert os.path.exists(os.path.join(case_dir, "case.db"))
     assert os.path.exists(os.path.join(case_dir, "keys", "investigator.pem"))
 
+    # Extract fingerprint printed by init
+    fp = None
+    for line in (init_res.stdout + "\n" + init_res.stderr).splitlines():
+        if "Investigator Public Key Fingerprint (SHA-256):" in line:
+            fp = line.split("Investigator Public Key Fingerprint (SHA-256):", 1)[1].strip()
+            break
+    assert fp, f"Fingerprint not printed by init:\n{init_res.stdout}\n{init_res.stderr}"
+
     # 2. Ingest
-    run_cmd(["ingest", "--case-dir", case_dir, "--source", evidence_dir])
+    run_cmd(["ingest", "--case-dir", case_dir, "--source", evidence_dir, "--passphrase", test_pw])
     
     # 3. Scan
-    run_cmd(["scan", "--case-dir", case_dir])
+    run_cmd(["scan", "--case-dir", case_dir, "--passphrase", test_pw])
     
     # 4. Plugins
-    run_cmd(["run-plugins", "--case-dir", case_dir])
+    run_cmd(["run-plugins", "--case-dir", case_dir, "--passphrase", test_pw])
     
     # 5. Process (Timeline)
-    run_cmd(["process", "--case-dir", case_dir])
+    run_cmd(["process", "--case-dir", case_dir, "--passphrase", test_pw])
     assert os.path.exists(os.path.join(case_dir, "timeline.json"))
     
     # 6. Report
-    run_cmd(["report", "--case-dir", case_dir])
+    run_cmd(["report", "--case-dir", case_dir, "--passphrase", test_pw])
     assert os.path.exists(os.path.join(case_dir, "report.html"))
 
     # 7. Export
-    run_cmd(["export", "--case-dir", case_dir])
+    run_cmd(["export", "--case-dir", case_dir, "--passphrase", test_pw])
     export_dir = os.path.join(case_dir, "exports")
     bundles = os.listdir(export_dir)
     assert len(bundles) == 1
@@ -71,10 +83,10 @@ def test_full_lifecycle_cli(case_env):
         
     pub_key = os.path.join(extract_path, "investigator.pub")
     
-    # Run Verify
-    cmd = [sys.executable, verify_py, "--case-dir", extract_path, "--pub-key", pub_key]
+    # Run Verify with pinned fingerprint from init
+    cmd = [sys.executable, verify_py, "--case-dir", extract_path, "--pub-key", pub_key, "--expect-fingerprint", fp]
     res = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    assert res.returncode == 0
+    assert res.returncode == 0, f"Verify failed ({res.returncode}):\n{res.stdout}\n{res.stderr}"
     assert "Ledger Integrity: VALID" in res.stdout
     assert "Manifest Signature: VALID" in res.stdout
     assert "Signature VALID: case.db" in res.stdout

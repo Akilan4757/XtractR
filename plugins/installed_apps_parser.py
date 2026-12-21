@@ -55,10 +55,11 @@ class InstalledAppsParser(BasePlugin):
                                 },
                             ))
                 elif fmt == "xml":
-                    with tempfile.NamedTemporaryFile(suffix=".xml", delete=True) as tmp:
-                        tmp.write(content)
-                        tmp.flush()
-                        tree = ET.parse(tmp.name)
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        tmp_path = os.path.join(tmpdir, "packages.xml")
+                        with open(tmp_path, "wb") as tmp:
+                            tmp.write(content)
+                        tree = ET.parse(tmp_path)
                         xml_root = tree.getroot()
                         for package in xml_root.findall("package"):
                             name = package.get("name")

@@ -44,11 +44,12 @@ class CallLogParser(BasePlugin):
 
         for db_path in candidates:
             try:
-                with tempfile.NamedTemporaryFile(suffix=".db", delete=True) as tmp:
-                    tmp.write(vfs.read_bytes(db_path))
-                    tmp.flush()
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_path = os.path.join(tmpdir, "calls.db")
+                    with open(tmp_path, "wb") as tmp:
+                        tmp.write(vfs.read_bytes(db_path))
 
-                    conn = sqlite3.connect(tmp.name)
+                    conn = sqlite3.connect(tmp_path)
                     conn.row_factory = sqlite3.Row
                     cursor = conn.cursor()
 

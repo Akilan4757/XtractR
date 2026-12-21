@@ -58,13 +58,14 @@ def sealed_case():
     # Init key pair
     key_dir = os.path.join(tmpdir, "keys")
     identity = IdentityManager(key_dir)
-    identity.load_or_generate_keys()
+    identity.load_or_generate_keys(b"test_passphrase_mutation")
 
     # Init database
     db_path = os.path.join(case_dir, "case.db")
     db = CaseDatabase(db_path)
     db.set_metadata("case_id", "MUTATION-TEST-001")
     db.set_metadata("investigator_name", "Test Investigator")
+    db.set_metadata("source_path", golden)
 
     # Baseline
     vfs = get_vfs(golden)
@@ -91,12 +92,12 @@ def sealed_case():
 
     db.close()
 
-    yield case_dir, identity.public_key_path
+    yield case_dir, identity.public_key_path, identity.get_public_key_fingerprint()
 
     shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def _run_verify(case_dir, pub_key_path):
+def _run_verify(case_dir, pub_key_path, expected_fingerprint=None):
     """Run the verifier as a subprocess and return exit code."""
     import subprocess
     verify_script = os.path.join(
@@ -108,11 +109,13 @@ def _run_verify(case_dir, pub_key_path):
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
 
-    result = subprocess.run(
-        [sys.executable, verify_script,
-         "verify", case_dir, "--pub-key", pub_key_path],
-        env=env, capture_output=True, text=True
-    )
+    cmd = [sys.executable, verify_script, "verify", case_dir, "--pub-key", pub_key_path]
+    if expected_fingerprint:
+        cmd.extend(["--expect-fingerprint", expected_fingerprint])
+    else:
+        cmd.append("--allow-unpinned")
+
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True)
     return result.returncode
 
 
@@ -128,13 +131,13 @@ class TestMutationDetection:
 
     def test_clean_case_verifies(self, sealed_case):
         """Sanity check: unmodified case passes verification."""
-        case_dir, pub_key = sealed_case
-        exit_code = _run_verify(case_dir, pub_key)
+        case_dir, pub_key, fp = sealed_case
+        exit_code = _run_verify(case_dir, pub_key, fp)
         assert exit_code == EXIT_OK, f"Clean case should verify, got exit={exit_code}"
 
     def test_artifact_content_mutation(self, sealed_case):
         """Mutate an artifact's details in the DB → MERKLE_MISMATCH."""
-        case_dir, pub_key = sealed_case
+        case_dir, pub_key, fp = sealed_case
         copy_dir, tmpdir = _copy_case(case_dir)
 
         try:
@@ -146,7 +149,7 @@ class TestMutationDetection:
             conn.commit()
             conn.close()
 
-            exit_code = _run_verify(copy_dir, pub_key)
+            exit_code = _run_verify(copy_dir, pub_key, fp)
             assert exit_code == EXIT_MERKLE_MISMATCH, (
                 f"Artifact mutation should cause MERKLE_MISMATCH(10), got {exit_code}"
             )
@@ -155,7 +158,7 @@ class TestMutationDetection:
 
     def test_artifact_reordering(self, sealed_case):
         """Swap artifact IDs in the DB → MERKLE_MISMATCH."""
-        case_dir, pub_key = sealed_case
+        case_dir, pub_key, fp = sealed_case
         copy_dir, tmpdir = _copy_case(case_dir)
 
         try:
@@ -187,7 +190,7 @@ class TestMutationDetection:
 
             conn.close()
 
-            exit_code = _run_verify(copy_dir, pub_key)
+            exit_code = _run_verify(copy_dir, pub_key, fp)
             if count >= 2:
                 assert exit_code == EXIT_MERKLE_MISMATCH, (
                     f"Artifact reordering should cause MERKLE_MISMATCH(10), got {exit_code}"
@@ -197,7 +200,7 @@ class TestMutationDetection:
 
     def test_log_entry_modification(self, sealed_case):
         """Tamper with a custody event → MERKLE_MISMATCH."""
-        case_dir, pub_key = sealed_case
+        case_dir, pub_key, fp = sealed_case
         copy_dir, tmpdir = _copy_case(case_dir)
 
         try:
@@ -209,7 +212,7 @@ class TestMutationDetection:
             conn.commit()
             conn.close()
 
-            exit_code = _run_verify(copy_dir, pub_key)
+            exit_code = _run_verify(copy_dir, pub_key, fp)
             # Either the ledger chain check or the log Merkle check should fail
             assert exit_code != EXIT_OK, (
                 f"Log entry modification should fail verification, got {exit_code}"
@@ -219,7 +222,7 @@ class TestMutationDetection:
 
     def test_signature_field_modification(self, sealed_case):
         """Modify a field in seal.json → SIGNATURE_INVALID."""
-        case_dir, pub_key = sealed_case
+        case_dir, pub_key, fp = sealed_case
         copy_dir, tmpdir = _copy_case(case_dir)
 
         try:
@@ -233,7 +236,7 @@ class TestMutationDetection:
             with open(seal_path, "wb") as f:
                 f.write(canonical_json(seal))
 
-            exit_code = _run_verify(copy_dir, pub_key)
+            exit_code = _run_verify(copy_dir, pub_key, fp)
             assert exit_code in (EXIT_SIGNATURE_INVALID, EXIT_MERKLE_MISMATCH), (
                 f"Signature field modification should fail, got {exit_code}"
             )
@@ -245,7 +248,7 @@ class TestMutationDetection:
         Copy seal.json from another case (different data, valid signature
         for different payload) → MERKLE_MISMATCH or SIGNATURE_INVALID.
         """
-        case_dir, pub_key = sealed_case
+        case_dir, pub_key, fp = sealed_case
         copy_dir, tmpdir = _copy_case(case_dir)
 
         try:
@@ -261,7 +264,7 @@ class TestMutationDetection:
             with open(seal_path, "wb") as f:
                 f.write(canonical_json(seal))
 
-            exit_code = _run_verify(copy_dir, pub_key)
+            exit_code = _run_verify(copy_dir, pub_key, fp)
             assert exit_code != EXIT_OK, (
                 f"Replay attack should fail verification, got {exit_code}"
             )

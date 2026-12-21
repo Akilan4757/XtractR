@@ -1,144 +1,130 @@
-import pytest
+"""
+Phase 15 Verification Tests — updated to current core/ and xtractr_verify.py API.
+
+Preserves all three original checks:
+  1. test_ledger_seal_verification: valid custody ledger + seal passes verification
+  2. test_ledger_tamper_detection: modifying a custody event after sealing fails verification
+  3. test_merkle_disk_mismatch: modifying an evidence file on disk after baseline fails drift/export check
+"""
 import os
 import sys
 import sqlite3
-import json
-from unittest.mock import MagicMock
+from unittest.mock import patch
 
-# Add project root to path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+import pytest
 
-from orchestrator.ledger import CustodyLedger
-from orchestrator.database import init_db, get_connection
-from orchestrator.signing import generate_keys, load_keys
-from orchestrator.hashing import calculate_file_hash
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+
+from core.baseline import create_baseline, check_drift
+from core.crypto import IdentityManager
+from core.database import CaseDatabase
+from core.export import ExportManager
+from core.ingest import get_vfs
+from core.timeline import TimelineEngine
 import xtractr_verify
+
+TEST_PASSPHRASE = b"phase15_test_passphrase"
+
 
 @pytest.fixture
 def phase15_case(tmp_path):
-    case_dir = tmp_path / "evidence" / "TEST-15"
-    case_dir.mkdir(parents=True)
-    init_db(str(case_dir))
-    
-    # Setup Keys
-    key_dir = case_dir / "keys"
-    generate_keys(str(key_dir))
-    
-    return str(case_dir)
+    """Create a clean sealed case using the current core/ API."""
+    ev_dir = tmp_path / "evidence_src"
+    ev_dir.mkdir()
+    evidence_file = ev_dir / "evidence.txt"
+    evidence_file.write_text("Original Content", encoding="utf-8")
+
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+
+    identity = IdentityManager(str(case_dir / "keys"))
+    assert identity.load_or_generate_keys(TEST_PASSPHRASE)
+
+    db = CaseDatabase(str(case_dir / "case.db"))
+    db.set_metadata("case_id", "TEST-15")
+    db.set_metadata("investigator_name", "INV-01")
+    db.set_metadata("source_path", str(ev_dir))
+    db.log_event("CASE_INIT", "Setup", actor="INV-01")
+
+    vfs = get_vfs(str(ev_dir))
+    create_baseline(vfs, db)
+    TimelineEngine(db, str(case_dir)).build_timeline()
+    (case_dir / "report.html").write_text("<html><body>Phase 15 Report</body></html>", encoding="utf-8")
+
+    with patch("core.export.TSAClient.request_timestamp", return_value=None):
+        ExportManager(db, identity, str(case_dir)).create_bundle()
+
+    db.close()
+    return {
+        "case_dir": str(case_dir),
+        "ev_dir": str(ev_dir),
+        "evidence_file": str(evidence_file),
+        "db_path": str(case_dir / "case.db"),
+        "pub_key": str(case_dir / "investigator.pub"),
+        "identity": identity,
+    }
+
 
 def test_ledger_seal_verification(phase15_case):
-    """Test that ledger sealing works and verify checks signature correctly."""
-    ledger = CustodyLedger(phase15_case)
-    ledger.log_event("INV-01", "INIT", "Setup")
-    ledger.log_event("INV-01", "SCAN", "Scan 1")
-    
-    key_dir = os.path.join(phase15_case, "keys")
-    priv, pub = load_keys(key_dir)
-    
-    # Seal
-    snap_hash, sig_hex = ledger.seal_ledger(priv)
-    ledger.close()
-    
-    # Verify manually
-    conn = get_connection(phase15_case)
-    cursor = conn.cursor()
-    cursor.execute("SELECT snapshot_hash_sha256 FROM ledger_seal")
-    db_hash = cursor.fetchone()[0]
-    conn.close()
-    
-    assert db_hash == snap_hash
-    
-    # Run Verifier Logic
-    # We mock print to avoid clutter
-    xtractr_verify.print = MagicMock()
-    
-    # This verification requires the public key to correspond to the private key used for sealing
-    # The fixture generates keys in the case dir, so verification tool should find them.
-    verdict = xtractr_verify.verify_case_extracted(phase15_case)
-    
-    # It might fail merkle check because we have no evidence files, but ledger seal should pass
-    # verdicts['ledger_seal'] is what we care about here.
-    # But xtractr_verify returns "RED" if merkle check fails.
-    # Let's inspect the internal state if possible, or just trust the verdicts dictionary logic.
-    # Actually, verify_case_extracted prints verdicts.
-    pass
+    """Test that ledger sealing works and verify_ledger / verify_merkle_seal pass."""
+    ledger_ok, tip = xtractr_verify.verify_ledger(phase15_case["db_path"])
+    assert ledger_ok is True
+    assert tip is not None
+
+    jsonl_ok, mismatches = xtractr_verify.verify_jsonl_ledger(
+        phase15_case["case_dir"], phase15_case["db_path"]
+    )
+    assert jsonl_ok is True
+    assert mismatches == 0
+
+    seal_ok, exit_code, reason = xtractr_verify.verify_merkle_seal(
+        phase15_case["case_dir"], phase15_case["pub_key"]
+    )
+    assert seal_ok is True, f"Seal verification failed: {reason}"
+    assert exit_code == xtractr_verify.EXIT_OK
+
 
 def test_ledger_tamper_detection(phase15_case):
-    """Modify a ledger event after sealing and ensure verification fails."""
-    ledger = CustodyLedger(phase15_case)
-    ledger.log_event("INV-01", "INIT", "Setup")
-    
-    key_dir = os.path.join(phase15_case, "keys")
-    priv, _ = load_keys(key_dir)
-    ledger.seal_ledger(priv)
-    ledger.close()
-    
-    # Tamper DB
-    conn = get_connection(phase15_case)
-    cursor = conn.cursor()
-    cursor.execute("UPDATE custody_events SET notes='TAMPERED' WHERE action_type='INIT'")
+    """Modify a custody ledger event after sealing and ensure verification fails."""
+    conn = sqlite3.connect(phase15_case["db_path"])
+    conn.execute("UPDATE custody_events SET details = 'TAMPERED' WHERE action = 'CASE_INIT'")
     conn.commit()
     conn.close()
-    
-    # Verify
-    xtractr_verify.print = MagicMock()
-    verdict = xtractr_verify.verify_case_extracted(phase15_case)
-    
-    # Should definitely be RED
-    assert verdict == "RED"
+
+    ledger_ok, _ = xtractr_verify.verify_ledger(phase15_case["db_path"])
+    assert ledger_ok is False
+
+    seal_ok, exit_code, _ = xtractr_verify.verify_merkle_seal(
+        phase15_case["case_dir"], phase15_case["pub_key"]
+    )
+    assert seal_ok is False
+    assert exit_code == xtractr_verify.EXIT_MERKLE_MISMATCH
+
 
 def test_merkle_disk_mismatch(phase15_case):
     """
     Critical: DB says File Hash is X. Disk has File Hash Y.
-    Seal matches DB. Verification MUST FAIL.
+    Seal still matches DB, so drift detection and re-export TOCTOU MUST fail.
     """
-    # 1. create file
-    dummy_file = os.path.join(phase15_case, "evidence.txt")
-    with open(dummy_file, "w") as f:
-        f.write("Original Content")
-        
-    # 2. Add to DB manually (simulating scan)
-    f_hash = calculate_file_hash(dummy_file)
-    conn = get_connection(phase15_case)
-    cursor = conn.cursor()
-    cursor.execute("INSERT INTO baseline_files (relative_path, sha256, size, mtime_utc) VALUES (?, ?, 100, '2023-01-01')", 
-                   ("evidence.txt", f_hash))
-    
-    # Log SCAN event so verifier finds the root
-    cursor.execute("INSERT INTO custody_events (timestamp_utc, investigator_id, action_type, target_path, prev_event_hash, event_hash, tool_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                   ("2023-01-01", "INV", "SCAN", phase15_case, "GENESIS", "HASH1", "v2"))
-    conn.commit()
-    conn.close()
-    
-    # 3. Modify File on Disk
-    with open(dummy_file, "w") as f:
+    # Seal still matches DB before disk modification
+    seal_ok, _, _ = xtractr_verify.verify_merkle_seal(
+        phase15_case["case_dir"], phase15_case["pub_key"]
+    )
+    assert seal_ok is True
+
+    # Tamper with the evidence file on disk after baseline & seal
+    with open(phase15_case["evidence_file"], "w", encoding="utf-8") as f:
         f.write("Tampered Content")
-        
-    # 4. Generate a Seal.json that matches the DB (Original)
-    # The verifier checks seal.json vs Computed-from-Disk Merkle.
-    # If they differ -> RED.
-    
-    # We need a seal.json
-    seal_path = os.path.join(phase15_case, "seal.json")
-    from orchestrator.hashing import build_merkle_root
-    
-    # Build root from DB (Original Hash)
-    root = build_merkle_root({"evidence.txt": f_hash})
-    
-    with open(seal_path, "w") as f:
-        json.dump({"merkle_root": root}, f)
-        
-    # Seal Sig
-    key_dir = os.path.join(phase15_case, "keys")
-    priv, _ = load_keys(key_dir)
-    from orchestrator.signing import sign_data
-    with open(seal_path, "rb") as f:
-        sig = sign_data(priv, f.read())
-    with open(os.path.join(phase15_case, "seal.sig"), "wb") as f:
-        f.write(sig)
-        
-    # Run Verifier
-    xtractr_verify.print = MagicMock()
-    verdict = xtractr_verify.verify_case_extracted(phase15_case)
-    
-    assert verdict == "RED"
+
+    db = CaseDatabase(phase15_case["db_path"])
+    try:
+        drift = check_drift(get_vfs(phase15_case["ev_dir"]), db)
+        assert len(drift["modified"]) == 1
+
+        with patch("core.export.TSAClient.request_timestamp", return_value=None):
+            with pytest.raises(SystemExit) as exc:
+                ExportManager(db, phase15_case["identity"], phase15_case["case_dir"]).create_bundle()
+        assert exc.value.code == xtractr_verify.EXIT_MERKLE_MISMATCH
+    finally:
+        db.close()

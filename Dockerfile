@@ -4,9 +4,11 @@
 # Produces a deterministic, minimal container for court-admissible analysis.
 #
 # Build:  docker build -t xtractr:latest .
-# Test:   docker run --rm xtractr:latest make test
-# Run:    docker run --rm -v /evidence:/evidence -v /output:/output \
-#           xtractr:latest python xtractr.py /evidence /output/case_001
+# Test:   docker run --rm --entrypoint make xtractr:latest test
+# Run:    docker run --rm -v /evidence:/evidence:ro -v /output:/output \
+#           xtractr:latest init --case-id CASE_001 --output /output/case_001 --investigator-name "Officer"
+# Verify: docker run --rm --entrypoint python xtractr:latest \
+#           xtractr_verify.py verify /output/case_001 --expect-fingerprint <sha256>
 # =============================================================================
 
 # --- Stage 1: Base ---
@@ -39,9 +41,10 @@ FROM deps AS app
 
 # Copy application code
 COPY core/ ./core/
+COPY orchestrator/ ./orchestrator/
 COPY plugins/ ./plugins/
 COPY tests/ ./tests/
-COPY xtractr.py xtractr_verify.py Makefile ./
+COPY main.py xtractr_verify.py Makefile ./
 
 # Create non-root user for security
 RUN useradd --create-home --shell /bin/bash xtractr && \
@@ -52,5 +55,7 @@ USER xtractr
 # Health check: verify imports work
 RUN python -c "from core.database import CaseDatabase; from core.plugin_engine import PluginEngine; print('OK')"
 
-# Default: run tests
-CMD ["make", "test"]
+# Default: CLI entry point so `docker run ... xtractr init ...` works directly.
+# To run tests: `docker run --rm --entrypoint make xtractr:latest test`
+ENTRYPOINT ["python", "main.py"]
+CMD ["--help"]

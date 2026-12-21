@@ -48,17 +48,23 @@ class ChromeHistoryParser(BasePlugin):
 
         for db_path in candidates:
             try:
-                with tempfile.NamedTemporaryFile(suffix=".db", delete=True) as tmp:
-                    tmp.write(vfs.read_bytes(db_path))
-                    tmp.flush()
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_path = os.path.join(tmpdir, "history.db")
+                    with open(tmp_path, "wb") as tmp:
+                        tmp.write(vfs.read_bytes(db_path))
 
-                    conn = sqlite3.connect(tmp.name)
+                    conn = sqlite3.connect(tmp_path)
                     conn.row_factory = sqlite3.Row
                     cursor = conn.cursor()
 
-                    # URLs / Visits
+                    # URLs / Visits (tolerate missing visit_count column)
                     try:
-                        cursor.execute("SELECT url, title, visit_count, last_visit_time FROM urls")
+                        cursor.execute("PRAGMA table_info(urls)")
+                        columns = {row[1] for row in cursor.fetchall()}
+                        if "visit_count" in columns:
+                            cursor.execute("SELECT url, title, visit_count, last_visit_time FROM urls")
+                        else:
+                            cursor.execute("SELECT url, title, 0 AS visit_count, last_visit_time FROM urls")
                         for row in cursor.fetchall():
                             ts_utc = webkit_to_unix_ms(row["last_visit_time"])
                             artifacts.append(Artifact(

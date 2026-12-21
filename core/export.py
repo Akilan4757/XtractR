@@ -36,42 +36,25 @@ class ExportManager:
 
         logger.info(f"Creating Sealed Export Bundle: {bundle_path}")
 
+        # Remove any stale TSA token from a previous export attempt
+        tsa_token_path = os.path.join(self.case_dir, "seal_tsa.tsr")
+        if os.path.exists(tsa_token_path):
+            os.unlink(tsa_token_path)
+
         # ── STEP 1: TOCTOU guard — before any hashing ────────────────────────
         toctou_passed = self._verify_evidence_integrity()
         if not toctou_passed:
-            logger.critical("TOCTOU_TAMPER_DETECTED: Evidence files modified since baseline!")
+            logger.critical("TOCTOU_TAMPER_DETECTED: Evidence integrity check failed at export time!")
             self.db.log_event("TOCTOU_TAMPER_DETECTED", "Evidence re-hash failed at export time", actor="SYSTEM")
             raise SystemExit(10)
 
-        # ── STEP 2: TSA anchoring BEFORE computing any Merkle roots ──────────
+        # ── STEP 2: Log TSA intent BEFORE computing any Merkle roots ─────────
         # All custody log_event writes MUST happen before the log snapshot below.
-        tsa_token_path = os.path.join(self.case_dir, "seal_tsa.tsr")
-        tsa_token = None
-        try:
-            tsa_client = TSAClient()
-            # We anchor on a hash of the current state; the real seal bytes will
-            # be computed afterwards.  For verification purposes the TSA timestamp proves
-            # the bundle creation window; the seal's own signature proves integrity.
-            pre_seal_hash = hashlib.sha256(
-                f"{case_id}|{timestamp_str}".encode()
-            ).digest()
-            tsa_token = tsa_client.request_timestamp(pre_seal_hash)
-            if tsa_token:
-                TSAClient.save_token(tsa_token, tsa_token_path)
-                self.db.log_event(
-                    "TSA_ANCHORED",
-                    f"External timestamp obtained ({len(tsa_token)} bytes)",
-                    actor="SYSTEM"
-                )
-            else:
-                self.db.log_event(
-                    "TSA_DEGRADED",
-                    "External timestamp unavailable — local time only",
-                    actor="SYSTEM"
-                )
-        except Exception as e:
-            logger.warning(f"TSA anchoring failed (non-fatal): {e}")
-            self.db.log_event("TSA_FAILED", f"TSA error: {e}", actor="SYSTEM")
+        self.db.log_event(
+            "TSA_REQUESTED",
+            "RFC 3161 timestamp will be requested over finished seal.json",
+            actor="SYSTEM"
+        )
 
         # ── STEP 3: Snapshot DB state for Merkle computations ────────────────
         # All log writes are done.  Now snapshot the DB with a read-only cursor.
@@ -177,9 +160,21 @@ class ExportManager:
         seal_data = dict(signed_payload)
         seal_data["signature"] = signature_b64
 
+        seal_bytes = canonical_json(seal_data)
         seal_path = os.path.join(self.case_dir, "seal.json")
         with open(seal_path, "wb") as f:
-            f.write(canonical_json(seal_data))
+            f.write(seal_bytes)
+
+        # Request RFC 3161 timestamp over the finished seal.json bytes (NOT a pre-hashed digest).
+        # Do NOT write any custody_events after the log snapshot above.
+        try:
+            tsa_token = TSAClient().request_timestamp(seal_bytes)
+            if tsa_token:
+                TSAClient.save_token(tsa_token, tsa_token_path)
+            else:
+                logger.warning("External TSA timestamp unavailable — continuing without seal_tsa.tsr")
+        except Exception as e:
+            logger.warning(f"TSA anchoring failed (non-fatal): {e}")
 
         # ── STEP 5: Sign individual files ────────────────────────────────────
         self._sign_file("seal.json")
@@ -252,44 +247,51 @@ class ExportManager:
 
     def _verify_evidence_integrity(self) -> bool:
         """
-        TOCTOU Elimination: Re-hash every physical evidence file and compare
-        against the stored baseline. If ANY mismatch is found, return False.
+        TOCTOU Elimination: Fail closed if baseline had errors, source_path is missing,
+        VFS cannot be opened, or check_drift() reports any modified, missing, or new file.
         """
+        from .baseline import check_drift
         from .ingest import get_vfs
+
+        cursor = self.db._conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM custody_events WHERE action = 'BASELINE_ERROR'")
+        baseline_errors = cursor.fetchone()[0]
+        if baseline_errors > 0:
+            logger.critical(f"TOCTOU ABORT: {baseline_errors} BASELINE_ERROR event(s) recorded during baseline")
+            return False
 
         src = self.db.get_metadata("source_path")
         if not src:
-            logger.warning("No source_path in metadata — skipping TOCTOU check")
-            return True
+            logger.critical("TOCTOU ABORT: No source_path recorded in case_metadata")
+            return False
 
         try:
             vfs = get_vfs(src)
         except Exception as e:
-            logger.error(f"Cannot reconstruct VFS for TOCTOU check: {e}")
-            return True  # Can't verify, don't block
-
-        cursor = self.db._conn.cursor()
-        cursor.execute("SELECT path, sha256 FROM baseline_files")
-        baseline_map = {row[0]: row[1] for row in cursor.fetchall()}
-
-        mismatches = 0
-        for path, expected_hash in baseline_map.items():
-            try:
-                with vfs.open(path) as f:
-                    actual_hash = hash_file(f)
-                if actual_hash != expected_hash:
-                    logger.critical(f"TOCTOU TAMPER: {path} — expected {expected_hash[:16]}... got {actual_hash[:16]}...")
-                    mismatches += 1
-            except Exception as e:
-                logger.error(f"TOCTOU CHECK ERROR: {path} — {e}")
-                mismatches += 1
-
-        if mismatches > 0:
-            logger.critical(f"TOCTOU: {mismatches} file(s) modified since baseline!")
+            logger.critical(f"TOCTOU ABORT: Cannot reconstruct VFS for source_path '{src}': {e}")
             return False
 
-        logger.info(f"TOCTOU check passed: {len(baseline_map)} files verified")
-        self.db.log_event("TOCTOU_VERIFIED", f"All {len(baseline_map)} evidence files re-hashed OK", actor="SYSTEM")
+        drift = check_drift(vfs, self.db)
+        modified = drift.get("modified", [])
+        missing = drift.get("missing", [])
+        new_files = drift.get("new", [])
+
+        if modified or missing or new_files:
+            logger.critical(
+                f"TOCTOU DRIFT DETECTED: modified={len(modified)}, missing={len(missing)}, new={len(new_files)}"
+            )
+            for item in modified:
+                logger.critical(f"  MODIFIED: {item}")
+            for item in missing:
+                logger.critical(f"  MISSING: {item}")
+            for item in new_files:
+                logger.critical(f"  NEW: {item}")
+            return False
+
+        cursor.execute("SELECT COUNT(*) FROM baseline_files")
+        baseline_count = cursor.fetchone()[0]
+        logger.info(f"TOCTOU check passed: {baseline_count} files verified with no drift")
+        self.db.log_event("TOCTOU_VERIFIED", f"All {baseline_count} evidence files re-hashed OK (no drift)", actor="SYSTEM")
         return True
 
     def _sign_file(self, filename):

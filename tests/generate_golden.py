@@ -360,11 +360,11 @@ def create_media_files():
         _make_mp4(os.path.join(BASE_DIR, "media/0/Videos/Camera", fname))
         count += 1
 
-    # MP3 audio recordings (NOTE: media scanner may not detect mp3)
+    # MP3 audio recordings (supported by MediaScanner v2.0.0)
     for i in range(5):
         fname = f"REC_{170000+i:06d}.mp3"
         _make_mp3(os.path.join(BASE_DIR, "media/0/Audio/Recordings", fname))
-        # NOT counted — media scanner doesn't support .mp3
+        count += 1
 
     # Downloaded images
     for i in range(5):

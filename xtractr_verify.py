@@ -268,8 +268,8 @@ def verify_jsonl_ledger(case_dir, db_path):
         return False, 1
 
     if not jsonl_path or not os.path.exists(jsonl_path):
-        print_result("JSONL ledger not found — skipping cross-validation (legacy bundle)", "YELLOW")
-        return True, 0
+        print_result("MISSING REQUIRED FILE: JSONL custody ledger not found", "RED")
+        return False, 1
 
     print_result("Cross-validating JSONL ledger against SQLite...", "INFO")
 
@@ -638,12 +638,16 @@ def main():
     verify_parser.add_argument("--pub-key", required=False, help="Investigator Public Key")
     verify_parser.add_argument("--cert", required=False, help="Investigator X.509 Certificate (alternative to --pub-key)")
     verify_parser.add_argument("--strict", action="store_true", help="Strict mode: reject expired certificates")
+    verify_parser.add_argument("--expect-fingerprint", required=False, help="Expected SHA-256 fingerprint of investigator public key (DER)")
+    verify_parser.add_argument("--allow-unpinned", action="store_true", help="Allow verification without an out-of-band fingerprint pin (unauthenticated)")
 
     # Legacy: xtractr_verify.py --case-dir <dir> --pub-key <path>
     parser.add_argument("--case-dir", help="Path to case directory (legacy)")
     parser.add_argument("--pub-key", help="Investigator Public Key (legacy)")
     parser.add_argument("--cert", help="Investigator X.509 Certificate")
     parser.add_argument("--strict", action="store_true", help="Strict mode: reject expired certificates")
+    parser.add_argument("--expect-fingerprint", required=False, help="Expected SHA-256 fingerprint of investigator public key (DER)")
+    parser.add_argument("--allow-unpinned", action="store_true", help="Allow verification without an out-of-band fingerprint pin (unauthenticated)")
 
     args = parser.parse_args()
 
@@ -653,11 +657,15 @@ def main():
         pub_key = args.pub_key
         cert = args.cert
         strict = args.strict
+        expected_fingerprint = args.expect_fingerprint
+        allow_unpinned = args.allow_unpinned
     elif args.case_dir and (args.pub_key or args.cert):
         case_dir = args.case_dir
         pub_key = args.pub_key
         cert = args.cert
         strict = getattr(args, 'strict', False)
+        expected_fingerprint = getattr(args, 'expect_fingerprint', None)
+        allow_unpinned = getattr(args, 'allow_unpinned', False)
     else:
         parser.print_help()
         sys.exit(1)
@@ -727,42 +735,116 @@ def main():
             print_result("SQLite database corruption detected — aborting verification", "RED")
             sys.exit(EXIT_GENERAL)
 
-        # 3. Verify Manifest Signature (if present)
-        man_path = os.path.join(case_dir, "manifest.json")
-        if os.path.exists(man_path) and os.path.exists(man_path + ".sig"):
-            print_result("Verifying Manifest Signature...", "INFO")
-            with open(man_path, "rb") as f:
-                man_data = f.read()
-            with open(man_path + ".sig", "r") as f:
-                man_sig = f.read().strip()
-
-            if not verify_signature(pub_key, man_data, man_sig):
-                print_result("MANIFEST SIGNATURE INVALID!", "RED")
+        # 2b. Signer Fingerprint Pinning
+        actual_fingerprint = compute_public_key_fingerprint(pub_key)
+        signer_authenticated = False
+        if expected_fingerprint:
+            norm_expected = expected_fingerprint.strip().lower().replace(":", "")
+            norm_actual = (actual_fingerprint or "").strip().lower().replace(":", "")
+            if not norm_actual or norm_actual != norm_expected:
+                print_result(
+                    f"Investigator fingerprint PIN MISMATCH: expected={norm_expected[:16]}... actual={norm_actual[:16]}...",
+                    "RED"
+                )
                 sys.exit(EXIT_SIGNATURE_INVALID)
-            print_result("Manifest Signature: VALID", "GREEN")
+            print_result(f"Pinned investigator fingerprint: {actual_fingerprint}", "GREEN")
+            signer_authenticated = True
+        elif allow_unpinned:
+            print_result(f"Signer unauthenticated (--allow-unpinned); key fingerprint: {actual_fingerprint}", "YELLOW")
+        else:
+            print_result(
+                "Signer is not pinned: supply --expect-fingerprint from an out-of-band source, or explicitly pass --allow-unpinned",
+                "RED"
+            )
+            sys.exit(EXIT_SIGNATURE_INVALID)
 
-            # 3b. Verify all files in manifest
-            print_result("Verifying Bundle Content Hashes...", "INFO")
-            manifest = json.loads(man_data)
-            all_valid = True
+        # 3. Require manifest, report, JSONL ledger, and detached signatures
+        man_path = os.path.join(case_dir, "manifest.json")
+        if not os.path.isfile(man_path):
+            print_result("MISSING REQUIRED FILE: manifest.json", "RED")
+            sys.exit(EXIT_MERKLE_MISMATCH)
 
-            for fname, expected_hash in manifest.get("files", {}).items():
-                fpath = os.path.join(case_dir, fname)
-                if not os.path.exists(fpath):
-                    print_result(f"Missing file: {fname}", "RED")
-                    all_valid = False
-                    continue
-                actual_hash = compute_hash(fpath)
-                if actual_hash != expected_hash:
-                    print_result(f"HASH MISMATCH: {fname}", "RED")
-                    all_valid = False
+        report_path = os.path.join(case_dir, "report.html")
+        if not os.path.isfile(report_path):
+            print_result("MISSING REQUIRED FILE: report.html", "RED")
+            sys.exit(EXIT_MERKLE_MISMATCH)
 
-            if not all_valid:
-                print_result("Bundle Content Corruption Detected!", "RED")
-                sys.exit(EXIT_MERKLE_MISMATCH)
-            print_result("All Bundle Files Verified against Manifest", "GREEN")
+        jsonl_found = any(
+            fname.endswith("_custody_ledger.jsonl") or fname == "case_custody_ledger.jsonl"
+            for fname in os.listdir(case_dir)
+            if os.path.isfile(os.path.join(case_dir, fname))
+        )
+        if not jsonl_found:
+            print_result("MISSING REQUIRED FILE: JSONL custody ledger", "RED")
+            sys.exit(EXIT_MERKLE_MISMATCH)
 
-        # 4. Verify artifact signatures
+        REQUIRED_SIGS = [
+            "manifest.json.sig",
+            "case.db.sig",
+            "seal.json.sig",
+            "report.html.sig",
+        ]
+        for sig_name in REQUIRED_SIGS:
+            if not os.path.isfile(os.path.join(case_dir, sig_name)):
+                print_result(f"MISSING REQUIRED SIGNATURE: {sig_name}", "RED")
+                sys.exit(EXIT_SIGNATURE_INVALID)
+
+        # 3a. Verify Manifest Signature
+        print_result("Verifying Manifest Signature...", "INFO")
+        with open(man_path, "rb") as f:
+            man_data = f.read()
+        with open(man_path + ".sig", "r") as f:
+            man_sig = f.read().strip()
+
+        if not verify_signature(pub_key, man_data, man_sig):
+            print_result("MANIFEST SIGNATURE INVALID!", "RED")
+            sys.exit(EXIT_SIGNATURE_INVALID)
+        print_result("Manifest Signature: VALID", "GREEN")
+
+        # 3b. Verify all files in manifest and reject unlisted files
+        print_result("Verifying Bundle Content Hashes...", "INFO")
+        manifest = json.loads(man_data)
+        manifest_files = manifest.get("files", {})
+        all_valid = True
+
+        for fname, expected_hash in manifest_files.items():
+            fpath = os.path.join(case_dir, fname)
+            if not os.path.isfile(fpath):
+                print_result(f"Missing file: {fname}", "RED")
+                all_valid = False
+                continue
+            actual_hash = compute_hash(fpath)
+            if actual_hash != expected_hash:
+                print_result(f"HASH MISMATCH: {fname}", "RED")
+                all_valid = False
+
+        if not all_valid:
+            print_result("Bundle Content Corruption Detected!", "RED")
+            sys.exit(EXIT_MERKLE_MISMATCH)
+
+        # Reject unlisted files (ignore only keys/ and exports/ when verifying a working case dir)
+        allowed_rel = {p.replace("\\", "/") for p in manifest_files.keys()} | {
+            "manifest.json",
+            "manifest.json.sig",
+        }
+        unlisted = []
+        for root, dirs, files in os.walk(case_dir):
+            if os.path.abspath(root) == os.path.abspath(case_dir):
+                dirs[:] = [d for d in dirs if d not in ("keys", "exports")]
+            for fname in files:
+                abs_path = os.path.join(root, fname)
+                rel_path = os.path.relpath(abs_path, case_dir).replace("\\", "/")
+                if rel_path not in allowed_rel:
+                    unlisted.append(rel_path)
+
+        if unlisted:
+            for rel_path in sorted(unlisted):
+                print_result(f"UNLISTED FILE DETECTED: {rel_path}", "RED")
+            sys.exit(EXIT_MERKLE_MISMATCH)
+
+        print_result("All Bundle Files Verified against Manifest (no unlisted files)", "GREEN")
+
+        # 4. Verify required artifact signatures
         SIGNED_ARTIFACTS = [
             "case.db", "seal.json", "report.html",
         ]
@@ -770,18 +852,22 @@ def main():
         print_result("Verifying Artifact Signatures...", "INFO")
         for artifact in SIGNED_ARTIFACTS:
             fpath = os.path.join(case_dir, artifact)
-            if os.path.exists(fpath):
-                sig_path = fpath + ".sig"
-                if os.path.exists(sig_path):
-                    with open(fpath, "rb") as f:
-                        data = f.read()
-                    with open(sig_path, "r") as f:
-                        sig = f.read().strip()
+            sig_path = fpath + ".sig"
+            if not os.path.isfile(fpath):
+                print_result(f"MISSING REQUIRED FILE: {artifact}", "RED")
+                sys.exit(EXIT_MERKLE_MISMATCH)
+            if not os.path.isfile(sig_path):
+                print_result(f"MISSING REQUIRED SIGNATURE: {artifact}.sig", "RED")
+                sys.exit(EXIT_SIGNATURE_INVALID)
+            with open(fpath, "rb") as f:
+                data = f.read()
+            with open(sig_path, "r") as f:
+                sig = f.read().strip()
 
-                    if not verify_signature(pub_key, data, sig):
-                        print_result(f"INVALID SIGNATURE: {artifact}", "RED")
-                        sys.exit(EXIT_SIGNATURE_INVALID)
-                    print_result(f"Signature VALID: {artifact}", "GREEN")
+            if not verify_signature(pub_key, data, sig):
+                print_result(f"INVALID SIGNATURE: {artifact}", "RED")
+                sys.exit(EXIT_SIGNATURE_INVALID)
+            print_result(f"Signature VALID: {artifact}", "GREEN")
 
         # 5. Verify Ledger
         print_result("Verifying Seal Logic...", "INFO")
@@ -809,9 +895,14 @@ def main():
         else:
             print_result("TSA Token: NOT PRESENT (local time only — degraded trust)", "YELLOW")
 
-        print_result("=" * 60, "GREEN")
-        print_result("--- VERIFICATION SUCCESSFUL ---", "GREEN")
-        print_result("=" * 60, "GREEN")
+        if signer_authenticated:
+            print_result("=" * 60, "GREEN")
+            print_result("--- VERIFICATION SUCCESSFUL ---", "GREEN")
+            print_result("=" * 60, "GREEN")
+        else:
+            print_result("=" * 60, "YELLOW")
+            print_result("--- INTERNALLY CONSISTENT; SIGNER UNAUTHENTICATED ---", "YELLOW")
+            print_result("=" * 60, "YELLOW")
 
         sys.exit(EXIT_OK)
 

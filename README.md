@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Digital Forensics Evidence Extraction Engine</strong><br/>
-  <em>Cryptographically sealed artifact extraction pipeline for Android devices</em>
+  <em>Cryptographically sealed CLI artifact extraction pipeline for Android devices</em>
 </p>
 
 <p align="center">
@@ -20,9 +20,9 @@
 
 ## What is XtractR?
 
-**XtractR** is a forensic evidence extraction and analysis engine for Android device data. It processes device extractions through a cryptographically sealed pipeline — from raw artifact parsing to signed, timestamped evidence bundles.
+**XtractR** is a command-line forensic evidence extraction and analysis engine for Android device data. It processes device extractions through a cryptographically sealed pipeline — from raw artifact parsing to signed, Merkle-bound export bundles containing the case database, report, timeline, ledger, and signatures.
 
-Every action is logged in an immutable Merkle-chained custody ledger. Every evidence file is baselined, hashed, and sealed. Every output is digitally signed with Ed25519 keys.
+Every custody action is logged in a dual hash-chained ledger (`case.db` + `case_custody_ledger.jsonl`). Every evidence file in the linked source is baselined and checked for drift at export time. Every exported deliverable is hashed in `manifest.json` and signed with Ed25519 keys.
 
 ---
 
@@ -30,13 +30,13 @@ Every action is logged in an immutable Merkle-chained custody ledger. Every evid
 
 | Feature | Description |
 |---|---|
-| 🔗 **Merkle-Chained Custody Ledger** | Dual-ledger system (SQLite + JSONL) with hash-linked event chains — any modification breaks the chain |
-| 🛡️ **Cryptographic Sealing** | Ed25519 digital signatures + RFC 3161 timestamping for every critical artifact |
-| 🗂️ **Virtual File System** | Read-only VFS abstraction supporting raw directories, ZIP/TAR archives, and E01/RAW disk images |
-| 🔌 **Zero-Trust Plugin Engine** | Process-isolated parsers with pre-execution integrity checks — plugins are re-hashed before every run |
-| 🔒 **TOCTOU Defense** | Pre-export re-hash of all evidence files detects tampering between scan and seal |
-| ✅ **Independent Verifier** | Standalone `xtractr_verify.py` audits case integrity without the main platform |
-| 📊 **Interactive HTML Report** | Multi-tab forensic report with views for each artifact category |
+| 🔗 **Merkle-Chained Custody Ledger** | Dual-ledger system (SQLite `custody_events` + `case_custody_ledger.jsonl`) with hash-linked event chains — any modification breaks the chain |
+| 🛡️ **Cryptographic Sealing** | Ed25519 digital signatures (embedded in `seal.json` + detached `.sig` files) and optional RFC 3161 timestamp request over finished `seal.json` bytes (token presence only — not validated by verifier) |
+| 🗂️ **Virtual File System** | Read-only VFS abstraction supporting raw directories, ZIP/TAR archives, and E01/RAW disk images (when `pytsk3` is installed) |
+| 🔌 **Process-Isolated Plugin Engine** | 13 forensic plugins run in separate processes; each plugin `.py` file is re-hashed in the parent process before execution |
+| 🔒 **Fail-Closed TOCTOU Defense** | Pre-export check via `core.baseline.check_drift()` aborts (exit `10`) on modified, missing, or newly added files, missing `source_path`, unopenable VFS, or any `BASELINE_ERROR` |
+| ✅ **Independent Verifier** | Standalone `xtractr_verify.py` verifies signer pinning (`--expect-fingerprint` or `--allow-unpinned`), required files/signatures, unlisted files, ledger/JSONL parity, and Merkle roots |
+| 📊 **Self-Contained HTML Report** | Multi-tab forensic report generated directly from `case.db` |
 
 ---
 
@@ -49,29 +49,39 @@ Every action is logged in an immutable Merkle-chained custody ledger. Every evid
 │                                                                 │
 │  main.py ─── CLI Entry Point                                    │
 │     │                                                           │
-│     ├── init ──────► Identity (Ed25519) + Database + Env Boot   │
-│     ├── ingest ────► VFS Mount (Dir / ZIP / E01)                │
-│     ├── scan ──────► SHA-256 Baseline of All Evidence Files     │
-│     ├── run-plugins► Zero-Trust Plugin Execution                │
-│     │                  ├── SMS Parser                           │
-│     │                  ├── Call Log Parser                      │
-│     │                  ├── Contacts Parser                      │
-│     │                  ├── Chrome History Parser                │
-│     │                  ├── WhatsApp / Telegram / Instagram      │
-│     │                  ├── Email Parser                         │
-│     │                  ├── Media Scanner (EXIF + Hashing)       │
-│     │                  ├── Location Parser                      │
-│     │                  ├── Installed Apps Parser                │
-│     │                  └── Accounts Parser                      │
-│     ├── process ───► Timeline Construction + Correlation        │
-│     ├── report ────► HTML Report Generation                     │
-│     └── export ────► TOCTOU Check → Merkle Seal → Sign → ZIP    │
+│     ├── init ──────► Identity (Ed25519, prints SHA-256 fp)      │
+│     │                  + case.db + ENVIRONMENT_HASH             │
+│     ├── ingest ────► Store abspath(source_path) in case.db      │
+│     ├── scan ──────► VFS Walk → SHA-256 Baseline                │
+│     ├── run-plugins► Process-Isolated Plugin Execution (13)     │
+│     │                  ├── accounts_parser                      │
+│     │                  ├── calllog_parser                       │
+│     │                  ├── chrome_history_parser                │
+│     │                  ├── contacts_parser                      │
+│     │                  ├── email_parser                         │
+│     │                  ├── instagram_parser                     │
+│     │                  ├── installed_apps_parser                │
+│     │                  ├── location_parser                      │
+│     │                  ├── media_scanner (EXIF + metadata)      │
+│     │                  ├── sms_parser                           │
+│     │                  ├── telegram_parser                      │
+│     │                  ├── whatsapp_detector                    │
+│     │                  └── whatsapp_parser                      │
+│     ├── process ───► timeline.json / timeline.csv               │
+│     │                  + CorrelationEngine (in-memory only)     │
+│     ├── report ────► report.html (queries case.db directly)     │
+│     └── export ────► Fail-Closed Drift Check → TSA_REQUESTED    │
+│                        → Merkle Roots → seal.json → TSA request │
+│                        → Detached .sig Files → manifest.json    │
+│                        → ZIP Bundle (no raw evidence payload)   │
 │                                                                 │
 │  xtractr_verify.py ─── Independent Post-Export Verifier         │
-│     ├── Dual Ledger Consistency (JSONL ↔ SQLite)                │
-│     ├── Merkle Root Recomputation                               │
-│     ├── Signature Verification (Ed25519)                        │
-│     └── TSA Token Validation                                    │
+│     ├── Signer Pinning (--expect-fingerprint / --allow-unpinned)│
+│     ├── Required Files & Detached .sig Checks                   │
+│     ├── Manifest SHA-256 & Unlisted File Rejection              │
+│     ├── Dual Ledger Consistency (SQLite ↔ JSONL)                │
+│     ├── Merkle Root, Count, Build Hash & Seal Sig Verification  │
+│     └── TSA Token Presence Notice (not cryptographically checked)│
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -85,41 +95,46 @@ XtractR/
 ├── main.py                     # CLI entry point
 ├── xtractr_verify.py           # Standalone integrity verifier
 ├── XtractR.sh                  # Shell launcher
-├── Dockerfile                  # Container deployment
-├── Makefile                    # Build & run automation
+├── Dockerfile                  # Container build (ENTRYPOINT: python main.py)
+├── Makefile                    # Test & Docker automation
 ├── requirements.txt            # Python dependencies
+├── requirements-lock.txt       # Pinned dependencies for Docker
 ├── .env.forensic               # Deterministic execution environment
 │
 ├── core/                       # Engine core
-│   ├── crypto.py               # Ed25519 key management & signing
-│   ├── database.py             # SQLite case database + dual ledger
+│   ├── crypto.py               # Ed25519 key management, X.509 cert & signing
+│   ├── database.py             # SQLite case database + dual JSONL ledger
 │   ├── baseline.py             # Evidence file hashing & drift detection
-│   ├── plugin_engine.py        # Zero-trust plugin orchestrator
-│   ├── export.py               # Bundle creation & sealing
-│   ├── integrity.py            # Merkle tree computation
+│   ├── plugin_engine.py        # Process-isolated plugin orchestrator
+│   ├── artifact_validator.py   # Artifact schema validation
+│   ├── export.py               # Bundle creation, TOCTOU check & sealing
+│   ├── integrity.py            # Canonical JSON & Merkle tree computation
 │   ├── timeline.py             # Deterministic timeline builder
-│   ├── correlation.py          # Cross-artifact correlation
-│   ├── ingest.py               # Evidence source ingestion
+│   ├── correlation.py          # In-memory correlation engine
+│   ├── ingest.py               # VFS factory (Dir / ZIP-TAR / TSK)
+│   ├── environment.py          # Measured boot source Merkle root
+│   ├── time_provider.py        # UTC timestamp provider
 │   ├── tsa.py                  # RFC 3161 timestamp authority client
-│   ├── reporting/              # HTML report generator
-│   └── vfs/                    # Virtual File System (Dir / ZIP / E01)
+│   ├── reporting/              # HTML report generator (generator.py, template.py)
+│   └── vfs/                    # Virtual File System (base / directory / archive / tsk)
 │
-├── plugins/                    # Artifact parsers (process-isolated)
-│   ├── sms_parser.py           # SMS/MMS extraction
+├── plugins/                    # 13 artifact parsers
+│   ├── accounts_parser.py      # Device accounts
 │   ├── calllog_parser.py       # Call history
+│   ├── chrome_history_parser.py# Browser history & downloads
 │   ├── contacts_parser.py      # Contacts database
-│   ├── chrome_history_parser.py# Browser history
-│   ├── whatsapp_parser.py      # WhatsApp messages
-│   ├── telegram_parser.py      # Telegram messages
-│   ├── instagram_parser.py     # Instagram data
 │   ├── email_parser.py         # Email extraction
-│   ├── media_scanner.py        # Media files (EXIF, hashing)
-│   ├── location_parser.py      # GPS & location data
+│   ├── instagram_parser.py     # Instagram data
 │   ├── installed_apps_parser.py# Installed packages
-│   └── accounts_parser.py      # Device accounts
+│   ├── location_parser.py      # GPS & location data
+│   ├── media_scanner.py        # Media files (EXIF, metadata)
+│   ├── sms_parser.py           # SMS/MMS extraction
+│   ├── telegram_parser.py      # Telegram messages
+│   ├── whatsapp_detector.py    # WhatsApp DB presence marker
+│   └── whatsapp_parser.py      # WhatsApp messages
 │
-├── orchestrator/               # Pipeline orchestration
-├── tests/                      # Test suite (17 test files)
+├── orchestrator/               # Legacy orchestration modules
+├── tests/                      # Test suite (15 test_*.py files)
 └── docs/                       # Documentation
 ```
 
@@ -130,7 +145,7 @@ XtractR/
 ### Prerequisites
 
 - **Python 3.10+**
-- **Linux** (tested on Kali, Ubuntu, Debian)
+- **Linux** (tested on Kali, Ubuntu, Debian; core suite also passes on Windows)
 - Optional: `pytsk3` and `libewf-python` for disk image support
 
 ### Installation
@@ -147,30 +162,33 @@ pip install -r requirements.txt
 
 ### Usage
 
+Pass `--passphrase <value>` for non-interactive runs, or omit it to be prompted securely via `getpass`. Record the SHA-256 public key fingerprint printed by `init` outside the bundle.
+
 ```bash
-# Initialize a new case
+# Initialize a new case (prints Investigator Public Key Fingerprint)
 python3 main.py init \
   --case-id "CASE_001" \
   --output ./cases/my_case \
-  --investigator-name "Officer Name"
+  --investigator-name "Officer Name" \
+  --passphrase "change-me"
 
-# Link evidence source
-python3 main.py ingest --case-dir ./cases/my_case --source /path/to/evidence
+# Link evidence source (stores absolute path only; read-only)
+python3 main.py ingest --case-dir ./cases/my_case --source /path/to/evidence --passphrase "change-me"
 
 # Baseline all evidence files
-python3 main.py scan --case-dir ./cases/my_case
+python3 main.py scan --case-dir ./cases/my_case --passphrase "change-me"
 
-# Run all parsers
-python3 main.py run-plugins --case-dir ./cases/my_case
+# Run all 13 plugins
+python3 main.py run-plugins --case-dir ./cases/my_case --passphrase "change-me"
 
-# Build timeline & correlations
-python3 main.py process --case-dir ./cases/my_case
+# Build timeline (timeline.json / timeline.csv) & run in-memory correlation
+python3 main.py process --case-dir ./cases/my_case --passphrase "change-me"
 
-# Generate report
-python3 main.py report --case-dir ./cases/my_case
+# Generate report.html directly from case.db
+python3 main.py report --case-dir ./cases/my_case --passphrase "change-me"
 
-# Seal & export evidence bundle
-python3 main.py export --case-dir ./cases/my_case
+# Seal & export bundle (checks drift, requests TSA over seal.json, signs, zips)
+python3 main.py export --case-dir ./cases/my_case --passphrase "change-me"
 ```
 
 ---
@@ -179,25 +197,29 @@ python3 main.py export --case-dir ./cases/my_case
 
 | Component | Algorithm | Purpose |
 |---|---|---|
-| **Digital Signatures** | Ed25519 | Binds investigator identity to outputs |
-| **File Integrity** | SHA-256 | Hashes every evidence file and artifact |
-| **Merkle Trees** | SHA-256 binary tree | Aggregates hashes into verifiable roots |
-| **Key Encryption** | scrypt (BestAvailableEncryption) | Protects private key with passphrase |
-| **Timestamping** | RFC 3161 TSA | External time proof via trusted authority |
-
-### Tamper Detection
-
-```
-Modify a DB row     → Breaks log_root  → seal.json verification fails
-Modify evidence file → Breaks TOCTOU    → Export aborts (exit code 10)
-Modify sealed bundle → Breaks manifest  → xtractr_verify.py detects
-Modify plugin code   → Breaks code hash → Plugin engine refuses execution
-```
+| **Digital Signatures** | Ed25519 | Binds investigator key to `seal.json` (Base64) and detached `.sig` files (hex) |
+| **File Integrity** | SHA-256 | Hashes every evidence file in `baseline_files` and every top-level file in `manifest.json` |
+| **Merkle Trees** | SHA-256 binary tree | Aggregates artifact, custody log, and baseline hashes into verifiable roots |
+| **Key Encryption** | `BestAvailableEncryption` (PKCS8 PEM) | Protects `keys/investigator.pem` at rest with passphrase |
+| **Signer Pinning** | SHA-256 of DER SPKI public key | Authenticates signer via out-of-band `--expect-fingerprint` |
+| **Timestamping** | RFC 3161 TSA (optional) | Requests external timestamp over finished `seal.json` bytes; verifier checks presence only |
 
 ### Independent Verification
 
 ```bash
-python3 xtractr_verify.py --case-dir ./unzipped_bundle --pub-key ./investigator.pub
+# Recommended: pin the fingerprint recorded at case init
+python3 xtractr_verify.py verify ./unzipped_bundle \
+  --pub-key ./unzipped_bundle/investigator.pub \
+  --expect-fingerprint <sha256-fingerprint>
+
+# Integrity-only check when no out-of-band fingerprint is available
+# Prints: INTERNALLY CONSISTENT; SIGNER UNAUTHENTICATED
+python3 xtractr_verify.py verify ./unzipped_bundle \
+  --pub-key ./unzipped_bundle/investigator.pub \
+  --allow-unpinned
+
+# Implementation parity self-test (xtractr_verify.py vs core/integrity.py)
+python3 xtractr_verify.py self-test
 ```
 
 ---
@@ -205,11 +227,21 @@ python3 xtractr_verify.py --case-dir ./unzipped_bundle --pub-key ./investigator.
 ## Docker
 
 ```bash
-docker build -t xtractr .
-docker run --env-file .env.forensic \
+# Build image
+docker build -t xtractr:latest .
+
+# Run CLI (ENTRYPOINT is python main.py)
+docker run --rm --env-file .env.forensic \
   -v /path/to/evidence:/evidence:ro \
   -v /path/to/output:/output \
-  xtractr init --case-id CASE_001 --output /output/case --investigator-name "Officer"
+  xtractr:latest init --case-id CASE_001 --output /output/case --investigator-name "Officer"
+
+# Run test suite inside container
+docker run --rm --entrypoint make xtractr:latest test
+
+# Run standalone verifier inside container
+docker run --rm --entrypoint python xtractr:latest \
+  xtractr_verify.py verify /output/case --expect-fingerprint <sha256-fingerprint>
 ```
 
 ---
@@ -217,7 +249,16 @@ docker run --env-file .env.forensic \
 ## Testing
 
 ```bash
-pytest tests/ -v
+PYTHONHASHSEED=0 LC_ALL=C TZ=UTC python3 -m pytest tests/ -v
+```
+
+Or via `Makefile`:
+
+```bash
+make test             # Core tests (excludes benchmark & determinism)
+make test-benchmark   # Parser accuracy against golden dataset
+make test-determinism # Dual-run determinism check
+make test-all         # All 15 test files
 ```
 
 ---
@@ -243,40 +284,38 @@ See [LICENSE](LICENSE) for full terms. You may use this software for personal, n
 
 ---
 
----
-
 ## System, Evidence & Integrity Graphs
 
-Unified reference containing all 11 architecture, evidence-linking, cryptographic, custody, verification, threat, plugin, and testing graphs for the XtractR codebase.
+All 11 graphs below match the actual CLI codebase after the security, test, and Docker fixes.
 
 ### Table of Contents
 
-1. [Evidence Folder & Export Linking Graph](#1-evidence-folder--export-linking-graph)
+1. [Evidence Source & Export Bundle Linking Graph](#1-evidence-source--export-bundle-linking-graph)
 2. [Complete File & Signature Integrity Graph](#2-complete-file--signature-integrity-graph)
 3. [Step-by-Step Verification Flowchart](#3-step-by-step-verification-flowchart)
 4. [Key Lifecycle & Cryptographic Identity Graph](#4-key-lifecycle--cryptographic-identity-graph)
 5. [Chain-of-Custody Event Graph](#5-chain-of-custody-event-graph-dual-sqlite--jsonl-ledger)
-6. [TOCTOU & Tamper Detection Attack-Path Graph](#6-toctou--tamper-detection-attack-path-graph)
+6. [Tamper Detection & Verified Test Coverage Graph](#6-tamper-detection--verified-test-coverage-graph)
 7. [Plugin Execution & Derived Artifact Lineage Graph](#7-plugin-execution--derived-artifact-lineage-graph)
-8. [Timeline → Correlation → Report Data Flow Graph](#8-timeline--correlation--report-data-flow-graph)
+8. [Timeline, Correlation & Report Data Flow Graph](#8-timeline-correlation--report-data-flow-graph)
 9. [End-to-End Case Lifecycle State Machine](#9-end-to-end-case-lifecycle-state-machine)
-10. [RFC 3161 Timestamping (TSA) & Failure Taxonomy Graph](#10-rfc-3161-timestamping-tsa--failure-taxonomy-graph)
+10. [RFC 3161 Timestamping (TSA) Flow](#10-rfc-3161-timestamping-tsa-flow)
 11. [Test Suite & Verification Parity Graph](#11-test-suite--verification-parity-graph)
 
 ---
 
-### 1. Evidence Folder & Export Linking Graph
+### 1. Evidence Source & Export Bundle Linking Graph
 
 **Sources:** `main.py`, `core/ingest.py`, `core/baseline.py`, `core/database.py`, `core/export.py`, `xtractr_verify.py`
 
+> Raw evidence files are **never copied** into the case directory or packed into the exported ZIP bundle. Only file paths and SHA-256 hashes are stored in `case.db: baseline_files` and rolled into `seal.evidence_root`.
+
 ```mermaid
 flowchart TD
-    %% ── 1. SOURCE EVIDENCE ──
     subgraph SRC["1. Original Evidence Source (Read-Only, External)"]
         EVID["Evidence Folder / Archive / Image<br/>(Dir | .zip/.tar | .dd/.raw/.img/.e01)"]
     end
 
-    %% ── 2. INGEST & VFS ──
     subgraph INGEST["2. Ingest & Virtual Filesystem (No Copy Made)"]
         MAIN_ING["main.py ingest"]
         META["case.db: case_metadata<br/>key='source_path' = abspath(source)"]
@@ -284,92 +323,64 @@ flowchart TD
         VFS["core/ingest.py: get_vfs(source_path)<br/>DirectoryVFS | ArchiveVFS | TskVFS"]
     end
 
-    EVID -->|"path verified (os.path.exists)"| MAIN_ING
+    EVID -->|"os.path.exists()"| MAIN_ING
     MAIN_ING -->|"stores path only"| META
-    MAIN_ING -->|"logs chain event"| CUST_ACQ
-    META -->|"resolved at scan / plugin / export / verify"| VFS
-    EVID -.->|"read-only streaming via VFS"| VFS
+    MAIN_ING -->|"logs event"| CUST_ACQ
+    META -->|"resolved at scan / run-plugins / export"| VFS
+    EVID -.->|"read-only streaming"| VFS
 
-    %% ── 3. BASELINE & PARSING ──
     subgraph DB["3. Case Database (case.db)"]
         BASE["baseline_files<br/>(path, size, mtime, sha256)"]
-        ARTS["derived_artifacts<br/>(source_path, sha256, plugin_name, ...)"]
-        CUST["custody_events + _custody_ledger.jsonl<br/>(prev_event_hash -> this_event_hash)"]
+        ARTS["derived_artifacts<br/>(execution_id, artifact_type, source_path,<br/>sha256, plugin_name, plugin_version, details, actor)"]
+        CUST["custody_events + case_custody_ledger.jsonl<br/>(prev_event_hash -> this_event_hash)"]
         PLUG["plugin_runs<br/>(plugin_name, plugin_source_hash)"]
     end
 
     VFS -->|"core/baseline.py: create_baseline()"| BASE
     VFS -->|"core/plugin_engine.py: run_all(vfs)"| ARTS
     BASE -->|"BASELINE_COMPLETE"| CUST
-    PLUG -->|"parser_version_manifest"| SEAL
 
-    %% ── 4. EXPORT & PACKAGING ──
     subgraph EXPORT["4. Export Pipeline (core/export.py: ExportManager.create_bundle)"]
-        TOCTOU["TOCTOU Guard: _build_evidence_hash_report()<br/>Re-walks VFS & checks paths == baseline_files"]
-        EM["evidence_manifest.json<br/>(5 hashes: SHA-256/512/384/1, MD5<br/>+ size_bytes + mtime)"]
-        README["README_EVIDENCE.md<br/>(human-readable 5-hash table)"]
-        PAYLOAD["_write_evidence_payload()<br/>Validates relative POSIX path<br/>Re-hashes while streaming to ZIP64"]
-        SEAL["seal.json + seal.json.sig<br/>evidence_root = Merkle(baseline_files)<br/>system_root = Merkle(artifact_root, log_root)"]
-        MAN["manifest.json + manifest.json.sig<br/>SHA-256 of top-level bundle files<br/>+ evidence_payload_included flag<br/>+ evidence_file_count"]
+        RM_TSR["Remove any stale seal_tsa.tsr"]
+        TOCTOU["Fail-Closed TOCTOU Check<br/>1. Abort if any BASELINE_ERROR<br/>2. Abort if source_path missing / VFS fails<br/>3. core.baseline.check_drift(vfs, db)"]
+        TSA_REQ["Log TSA_REQUESTED before DB snapshot"]
+        SEAL["seal.json + seal.json.sig<br/>evidence_root = Merkle(baseline_files.sha256)<br/>artifact_root, log_root, system_root"]
+        TSA_SEND["TSAClient().request_timestamp(seal_bytes)<br/>(optional seal_tsa.tsr; no post-snapshot DB writes)"]
+        MAN["manifest.json + manifest.json.sig<br/>SHA-256 of packed bundle files"]
     end
 
+    RM_TSR --> TOCTOU
     VFS --> TOCTOU
-    BASE -->|"expected path, size, sha256"| TOCTOU
-    TOCTOU -->|"mismatch -> TOCTOU_TAMPER_DETECTED (exit 10)"| CUST
-    TOCTOU -->|"writes inventory"| EM
-    TOCTOU -->|"writes human table"| README
-    VFS -->|"streams original bytes"| PAYLOAD
-    EM -->|"expected size & 5 hashes per file"| PAYLOAD
-
+    BASE -->|"expected path, sha256"| TOCTOU
+    TOCTOU -->|"any drift / error -> TOCTOU_TAMPER_DETECTED (exit 10)"| CUST
+    TOCTOU -->|"pass -> TOCTOU_VERIFIED"| TSA_REQ
+    TSA_REQ --> SEAL
     BASE -->|"evidence_root + baseline_file_count"| SEAL
     ARTS -->|"artifact_root + artifact_count"| SEAL
     CUST -->|"log_root + log_entry_count"| SEAL
-    EM -->|"SHA-256 entry"| MAN
-    README -->|"SHA-256 entry"| MAN
-    SEAL -->|"SHA-256 entry"| MAN
+    PLUG -->|"parser_version_manifest + build_hash"| SEAL
+    SEAL -->|"exact seal.json bytes"| TSA_SEND
+    SEAL --> MAN
+    TSA_SEND -.->|"if token received"| MAN
 
-    %% ── 5. EXPORTED ZIP BUNDLE ──
     subgraph ZIP["5. Exported Bundle (<case_id>_xtractr_bundle_<ts>.zip)"]
-        ZIP_EV["evidence/&lt;relative_path&gt;<br/>(only if include_evidence=True)"]
-        ZIP_META["evidence_manifest.json<br/>README_EVIDENCE.md"]
-        ZIP_MAN["manifest.json + manifest.json.sig"]
-        ZIP_SEAL["seal.json + seal.json.sig (+ seal_tsa.tsr)"]
-        ZIP_DB["case.db + case.db.sig<br/>report.html + report.html.sig<br/>correlation.json + .sig<br/>timeline.json/csv<br/>*_custody_ledger.jsonl + .sig<br/>investigator.pub (+ .crt)"]
+        Z_FILES["case.db + case.db.sig<br/>seal.json + seal.json.sig<br/>report.html + report.html.sig<br/>timeline.json + timeline.csv<br/>case_custody_ledger.jsonl + .sig<br/>investigator.pub (+ investigator.crt if exists)<br/>seal_tsa.tsr (if TSA responded)<br/>manifest.json + manifest.json.sig"]
     end
 
-    PAYLOAD -->|"arcname = 'evidence/' + posix_path"| ZIP_EV
-    EM --> ZIP_META
-    README --> ZIP_META
-    MAN --> ZIP_MAN
-    SEAL --> ZIP_SEAL
-    DB --> ZIP_DB
-
-    %% ── 6. VERIFICATION ──
-    subgraph VERIFY["6. Verification (CLI)"]
-        V_CLI["xtractr_verify.py verify &lt;dir&gt; | verify-bundle &lt;zip&gt;"]
-    end
-
-    ZIP_MAN -->|"1. Verify manifest.json.sig"| V_CLI
-    ZIP_META -->|"2. Check evidence_manifest.json SHA-256"| V_CLI
-    ZIP_EV -->|"3. Join case_dir/evidence/&lt;path&gt;<br/>Verify size + all 5 hashes"| V_CLI
-    ZIP_SEAL -->|"4. Recompute evidence_root<br/>from baseline_files"| V_CLI
-
+    MAN --> Z_FILES
+    Z_FILES -->|"verified on disk (no raw evidence inside)"| VER["xtractr_verify.py verify &lt;dir&gt;"]
 ```
 
 #### How Each Link Works
 
 | Link | Where It Lives | How It Connects |
 |---|---|---|
-| **Source → Case** | `main.py` ([L111-L119](main.py#L111-L119)) | Only stores `os.path.abspath(source)` in `case_metadata.source_path` and logs `EVIDENCE_ACQUIRED`. Files are **not** copied into the case directory. |
-| **Case → VFS** | `core/ingest.py` ([L12-L37](core/ingest.py#L12-L37)) | `get_vfs()` dispatches `source_path` to `DirectoryVFS`, `ArchiveVFS`, or `TskVFS` for read-only traversal. |
-| **VFS → DB Baseline** | `core/baseline.py` ([L10-L52](core/baseline.py#L10-L52)), `core/database.py` ([L36-L43](core/database.py#L36-L43)) | Hashes every file via VFS (`sha256`, `size`, `mtime`) and records it in `baseline_files`. |
-| **Baseline → Seal** | `core/export.py` ([L61-L65](core/export.py#L61-L65), [L135](core/export.py#L135)) | Computes `evidence_root` (Merkle root of sorted `baseline_files` rows) and signs it inside `seal.json`. |
-| **VFS → `evidence_manifest.json` & `README_EVIDENCE.md`** | `core/export.py` ([L275-L355](core/export.py#L275-L355)) | Re-walks VFS, enforces exact path/size/SHA-256 match against `baseline_files` (TOCTOU guard), writes 5 hashes per file (`sha256`, `sha512`, `sha384`, `sha1`, `md5`). |
-| **VFS → ZIP `evidence/`** | `core/export.py` ([L357-L398](core/export.py#L357-L398)) | Validates each path is a safe relative POSIX path (blocks `..`, absolute paths, drive letters, duplicates), then streams files into `evidence/<path>` inside the ZIP while re-verifying size and all 5 hashes. |
-| **ZIP `evidence/` → `manifest.json`** | `core/export.py` ([L220-L246](core/export.py#L220-L246)) | `manifest.json` does **not** list individual `evidence/*` files directly. Instead, it hashes `evidence_manifest.json`, sets `evidence_payload_included`, and records `evidence_file_count`. Signing `manifest.json` transitively authenticates the entire `evidence/` payload. |
-| **Verification → `evidence/`** | `xtractr_verify.py` ([L1243-L1283](xtractr_verify.py#L1243-L1283)) | Verifies `manifest.json.sig` → `evidence_manifest.json` → every `evidence/<path>` file (size + 5 hashes). |
-
-> **Note:** In `core/export.py`, line 43 stores the return value of `_build_evidence_hash_report()` in `evidence_report`, while lines 224 and 245 reference `evidence_manifest` (which is undefined in `create_bundle()`). That causes a `NameError` at export time unless renamed to `evidence_report`.
+| **Source → Case** | `main.py` ([L120-L121](main.py#L120-L121)) | Stores only `os.path.abspath(args.source)` in `case_metadata.source_path` and logs `EVIDENCE_ACQUIRED`. |
+| **Case → VFS** | `core/ingest.py` ([L12-L37](core/ingest.py#L12-L37)) | `get_vfs()` dispatches `source_path` to `DirectoryVFS`, `ArchiveVFS`, or `TskVFS`. |
+| **VFS → Baseline** | `core/baseline.py` ([L10-L52](core/baseline.py#L10-L52)), `core/database.py` ([L37](core/database.py#L37)) | Walks VFS, hashes each file with SHA-256, and stores `(path, size, mtime, sha256)` in `baseline_files`. |
+| **Pre-Export TOCTOU** | `core/export.py` ([L248-L295](core/export.py#L248-L295)), `core/baseline.py` ([L54-L100](core/baseline.py#L54-L100)) | Fails closed (exit `10`) on any `BASELINE_ERROR`, missing `source_path`, VFS open failure, or any `modified`/`missing`/`new` file returned by `check_drift()`. |
+| **Baseline → Seal** | `core/export.py` ([L66](core/export.py#L66)) | Computes `evidence_root = compute_merkle_root(evidence_hashes)` from `SELECT sha256 FROM baseline_files ORDER BY path ASC` and embeds it in `seal.json`. |
+| **Bundle Packing** | `core/export.py` ([L192-L245](core/export.py#L192-L245)) | Packs only case metadata, database, report, timeline, JSONL ledger, keys/cert, optional `seal_tsa.tsr`, signatures, and `manifest.json`. Raw evidence files are **not** included. |
 
 ---
 
@@ -379,63 +390,56 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    %% ── TRUST ANCHOR ──
     subgraph TRUST["Trust Anchor (Signing Key & Identity)"]
         OOB["Out-of-Band Fingerprint Pin<br/>(--expect-fingerprint)"]
-        PUB["investigator.pub<br/>(Ed25519 Public Key)"]
-        CRT["investigator.crt<br/>(Optional X.509 Cert)"]
+        PUB["investigator.pub<br/>(Ed25519 Public Key, SPKI PEM)"]
+        CRT["investigator.crt<br/>(Optional Self-Signed X.509 Cert)"]
     end
 
-    OOB -->|"must match SHA-256 fingerprint"| PUB
+    OOB -->|"SHA-256(DER SPKI) must match"| PUB
     CRT -.->|"optional pubkey extraction"| PUB
 
-    %% ── LAYER 1: MANIFEST ──
     subgraph L1["Layer 1: Bundle Manifest (Outer Envelope)"]
-        MAN["manifest.json<br/>SHA-256 map of every top-level file<br/>+ evidence_payload_included<br/>+ evidence_file_count"]
+        MAN["manifest.json<br/>(case_id, created_at, files SHA-256 map)"]
         MAN_SIG["manifest.json.sig<br/>(hex Ed25519 sig over raw manifest.json)"]
     end
 
-    PUB -->|"1. verifies"| MAN_SIG
+    PUB -->|"verifies"| MAN_SIG
     MAN_SIG -->|"authenticates"| MAN
 
-    %% ── LAYER 2: DETACHED .SIG FILES ──
     subgraph L2["Layer 2: Detached Artifact Signatures (.sig = hex Ed25519)"]
-        REP["report.html"]
-        REP_SIG["report.html.sig"]
-        CORR["correlation.json<br/>(if present)"]
-        CORR_SIG["correlation.json.sig"]
         DB["case.db"]
         DB_SIG["case.db.sig"]
         SEAL["seal.json<br/>(also has embedded base64 'signature')"]
         SEAL_SIG["seal.json.sig"]
-        JSONL["&lt;case&gt;_custody_ledger.jsonl"]
-        JSONL_SIG["&lt;case&gt;_custody_ledger.jsonl.sig"]
+        REP["report.html"]
+        REP_SIG["report.html.sig"]
+        JSONL["case_custody_ledger.jsonl"]
+        JSONL_SIG["case_custody_ledger.jsonl.sig"]
     end
 
-    MAN -->|"SHA-256"| REP & REP_SIG & CORR & CORR_SIG & DB & DB_SIG & SEAL & SEAL_SIG & JSONL & JSONL_SIG
-    PUB -->|"2. verifies"| REP_SIG & CORR_SIG & DB_SIG & SEAL_SIG
-    REP_SIG -->|"authenticates"| REP
-    CORR_SIG -->|"authenticates"| CORR
+    MAN -->|"SHA-256"| DB & DB_SIG & SEAL & SEAL_SIG & REP & REP_SIG & JSONL & JSONL_SIG
+    PUB -->|"verifies required .sig"| DB_SIG & SEAL_SIG & REP_SIG
     DB_SIG -->|"authenticates"| DB
     SEAL_SIG -->|"authenticates"| SEAL
-    JSONL_SIG -.->|"created & hashed in manifest<br/>(not checked in SIGNED_ARTIFACTS)"| JSONL
+    REP_SIG -->|"authenticates"| REP
+    JSONL_SIG -.->|"created &amp; hashed in manifest<br/>(not in SIGNED_ARTIFACTS loop)"| JSONL
 
-    %% ── LAYER 3: SEAL & MERKLE ROOTS ──
     subgraph L3["Layer 3: Cryptographic Seal & Database Integrity"]
-        S_ART["seal.artifact_root<br/>+ artifact_count"]
-        S_LOG["seal.log_root<br/>+ log_entry_count"]
-        S_SYS["seal.system_root<br/>= Merkle(artifact_root, log_root)"]
-        S_EV["seal.evidence_root<br/>+ baseline_file_count"]
+        S_ART["seal.artifact_root + artifact_count"]
+        S_LOG["seal.log_root + log_entry_count"]
+        S_SYS["seal.system_root<br/>= SHA256(artifact_root || log_root)"]
+        S_EV["seal.evidence_root + baseline_file_count"]
         S_BLD["seal.build_hash<br/>= SHA256(parser_version_manifest)"]
         S_FP["seal.investigator_fingerprint"]
 
         T_ART["case.db: derived_artifacts"]
-        T_LOG["case.db: custody_events<br/>(GENESIS -> prev_event_hash chain)"]
-        T_BASE["case.db: baseline_files<br/>(path, size, mtime, sha256)"]
+        T_LOG["case.db: custody_events"]
+        T_BASE["case.db: baseline_files"]
         T_PLUG["case.db: plugin_runs"]
     end
 
-    PUB -->|"3. verifies embedded b64 'signature'"| SEAL
+    PUB -->|"verifies embedded b64 'signature'"| SEAL
     SEAL --> S_ART & S_LOG & S_SYS & S_EV & S_BLD & S_FP
     PUB -->|"matches"| S_FP
     T_ART -->|"recomputed Merkle root"| S_ART
@@ -445,144 +449,121 @@ flowchart TD
     T_BASE -->|"recomputed Merkle root"| S_EV
     T_PLUG -.->|"recorded in seal"| S_BLD
 
-    %% ── LAYER 4: EVIDENCE & UNLISTED/SUPPORTING FILES ──
-    subgraph L4["Layer 4: Evidence Payload & Supporting Deliverables"]
-        EV_MAN["evidence_manifest.json<br/>(5 hashes per file: SHA-256/512/384/1, MD5<br/>+ size_bytes + mtime)"]
-        EV_README["README_EVIDENCE.md<br/>(human-readable hash table)"]
-        EV_FILES["evidence/&lt;relative_path&gt;<br/>(original bytes, if include_evidence=True)"]
+    subgraph L4["Layer 4: Supporting Exported Files"]
         TL_J["timeline.json"]
         TL_C["timeline.csv"]
-        TSA["seal_tsa.tsr<br/>(RFC 3161 token, if present)"]
+        TSA["seal_tsa.tsr<br/>(if TSA responded)"]
     end
 
-    MAN -->|"SHA-256"| EV_MAN & EV_README & TL_J & TL_C & TSA
-    EV_MAN -->|"4. size + all 5 hashes per file"| EV_FILES
-    T_BASE -.->|"TOCTOU guard at export time"| EV_MAN
-    SEAL -.->|"TSA request over canonical seal.json"| TSA
+    MAN -->|"SHA-256"| TL_J & TL_C & TSA
+    SEAL -.->|"requested over finished seal.json bytes"| TSA
 ```
 
-#### Complete Inventory of Every File in the Bundle & How It Is Verified
+#### Actual Bundle Inventory (`core/export.py` [L192-L245](core/export.py#L192-L245))
 
-| File | Signature / Hash Link | Encoding / Algorithm | Verified By |
-|---|---|---|---|
-| `investigator.pub` | Out-of-band fingerprint pin (`--expect-fingerprint`) | PEM Ed25519 public key | `xtractr_verify.py` (must match `seal.investigator_fingerprint`) |
-| `investigator.crt` | Optional X.509 cert (contains public key) | PEM | `xtractr_verify.py` (auto-detected if `.pub` missing) |
-| `manifest.json` | Signed by `manifest.json.sig` | Canonical JSON | `xtractr_verify.py` |
-| `manifest.json.sig` | Detached signature over `manifest.json` | Hex Ed25519 | `xtractr_verify.py` |
-| `report.html` | `report.html.sig` **+** `manifest.json` | SHA-256 + Hex Ed25519 | `xtractr_verify.py` (`SIGNED_ARTIFACTS`) & `manifest.json` |
-| `report.html.sig` | Detached signature over `report.html` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `correlation.json` | `correlation.json.sig` **+** `manifest.json` | SHA-256 + Hex Ed25519 | `xtractr_verify.py` (`SIGNED_ARTIFACTS`) & `manifest.json` |
-| `correlation.json.sig` | Detached signature over `correlation.json` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `case.db` | `case.db.sig` **+** `manifest.json` **+** `PRAGMA integrity_check` **+** 3 Merkle roots in `seal.json` | SHA-256 + Hex Ed25519 + Merkle | `xtractr_verify.py` |
-| `case.db.sig` | Detached signature over `case.db` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `seal.json` | **Double-signed:** embedded `"signature"` field **+** `seal.json.sig` **+** `manifest.json` | Base64 Ed25519 (embedded) + Hex Ed25519 (`.sig`) | `xtractr_verify.py` |
-| `seal.json.sig` | Detached signature over `seal.json` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `<case>_custody_ledger.jsonl` | `manifest.json` **+** field-by-field match with `case.db: custody_events` | SHA-256 + chained hashes | `xtractr_verify.py` (`verify_jsonl_ledger`) |
-| `<case>_custody_ledger.jsonl.sig` | Created & hashed in `manifest.json` | Hex Ed25519 | Hashed via `manifest.json` (omitted from `SIGNED_ARTIFACTS` loop in `xtractr_verify.py`) |
-| `evidence_manifest.json` | `manifest.json` | SHA-256 (file itself) | `xtractr_verify.py` |
-| `evidence/<relative_path>` | Verified against `evidence_manifest.json` (size + all 5 hashes) | SHA-256, SHA-512, SHA-384, SHA-1, MD5 | `xtractr_verify.py` |
-| `README_EVIDENCE.md` | `manifest.json` | SHA-256 | `manifest.json` check |
-| `timeline.json`, `timeline.csv` | `manifest.json` | SHA-256 | `manifest.json` check |
-| `seal_tsa.tsr` | `manifest.json` (optional RFC 3161 token bound to canonical `seal.json`) | DER | Presence/size warning only (no full RFC 3161 validation yet) |
+| File | Link / Protection | Verified By |
+|---|---|---|
+| `investigator.pub` | Out-of-band SHA-256 DER fingerprint pin (`--expect-fingerprint`) | `xtractr_verify.py` (matches `seal.investigator_fingerprint`) |
+| `investigator.crt` | Optional self-signed X.509 cert | Auto-detected if `.pub` missing; hashed in `manifest.json` |
+| `manifest.json` | Required; signed by `manifest.json.sig` | `xtractr_verify.py` (exit `10` if missing) |
+| `manifest.json.sig` | Required; hex Ed25519 signature over `manifest.json` | `xtractr_verify.py` (exit `11` if missing/invalid) |
+| `case.db` | Required; `case.db.sig` + `manifest.json` + `PRAGMA integrity_check` + Merkle roots | `xtractr_verify.py` |
+| `case.db.sig` | Required; hex Ed25519 signature | `xtractr_verify.py` (`REQUIRED_SIGS` + `SIGNED_ARTIFACTS`) |
+| `seal.json` | Required; embedded Base64 Ed25519 `"signature"` + `seal.json.sig` + `manifest.json` | `xtractr_verify.py` (`verify_merkle_seal`) |
+| `seal.json.sig` | Required; hex Ed25519 signature | `xtractr_verify.py` (`REQUIRED_SIGS` + `SIGNED_ARTIFACTS`) |
+| `report.html` | Required; `report.html.sig` + `manifest.json` | `xtractr_verify.py` (exit `10` if missing) |
+| `report.html.sig` | Required; hex Ed25519 signature | `xtractr_verify.py` (`REQUIRED_SIGS` + `SIGNED_ARTIFACTS`) |
+| `case_custody_ledger.jsonl` | Required; `manifest.json` + field-by-field cross-check vs `custody_events` | `xtractr_verify.py` (`verify_jsonl_ledger`, exit `10` if missing, `14` on mismatch) |
+| `case_custody_ledger.jsonl.sig` | Created & hashed in `manifest.json` | `manifest.json` SHA-256 check (not in `SIGNED_ARTIFACTS` loop) |
+| `timeline.json`, `timeline.csv` | Hashed in `manifest.json` | `manifest.json` SHA-256 check |
+| `seal_tsa.tsr` | Optional (included only if TSA returned HTTP 200); hashed in `manifest.json` | Presence & size reported only (**NOT cryptographically validated**) |
 
 ---
 
 ### 3. Step-by-Step Verification Flowchart
 
-**Sources:** `xtractr_verify.py`
+**Source:** `xtractr_verify.py` ([L631-L915](xtractr_verify.py#L631-L915))
 
 ```mermaid
 flowchart TD
-    START(["Start Verification<br/>xtractr_verify.py verify &lt;dir&gt; | verify-bundle &lt;zip&gt;"])
+    START(["Start: xtractr_verify.py verify &lt;dir&gt;<br/>(or legacy --case-dir &lt;dir&gt;)"])
 
-    %% ── KEY RESOLUTION ──
     S0["Step 0: Resolve Public Key<br/>1. --cert (extract from X.509)<br/>2. --pub-key<br/>3. Auto-detect investigator.pub / keys/investigator.pub<br/>4. Auto-detect investigator.crt / keys/investigator.crt"]
-    FAIL_KEY(["FAIL — Exit 1<br/>No public key / cert found"])
+    FAIL_KEY(["FAIL — Exit 1"])
 
-    %% ── EXISTENCE & SQLITE ──
     S1["Step 1: Essential Files Check<br/>case.db &amp; seal.json must exist"]
-    FAIL_MISS(["FAIL — Exit 1<br/>Missing critical file"])
+    FAIL_MISS(["FAIL — Exit 1"])
 
     S2["Step 2: SQLite Physical Integrity<br/>PRAGMA integrity_check == 'ok'"]
-    FAIL_DB(["FAIL — Exit 1<br/>Database corruption"])
+    FAIL_DB(["FAIL — Exit 1"])
 
-    %% ── SIGNER PIN ──
-    S3{"Step 3: Out-of-Band Signer Pin<br/>--expect-fingerprint provided?"}
-    S3_CHECK{"Matches SHA-256 fingerprint<br/>of investigator.pub?"}
-    S3_ALLOW{"--allow-unpinned<br/>explicitly set?"}
-    FAIL_PIN(["FAIL — Exit 11<br/>Signature / identity unverified"])
+    S2B{"Step 2b: Signer Pinning<br/>--expect-fingerprint provided?"}
+    S2B_MATCH{"SHA-256(DER SPKI)<br/>matches pin?"}
+    S2B_ALLOW{"--allow-unpinned set?"}
     PIN_OK["signer_authenticated = True"]
-    PIN_WARN["signer_authenticated = False<br/>(WARN: unauthenticated)"]
+    PIN_WARN["signer_authenticated = False<br/>(unauthenticated warning)"]
+    FAIL_PIN(["FAIL — Exit 11"])
 
-    %% ── MANIFEST & EVIDENCE ──
-    S4["Step 4: Manifest &amp; Bundle Content<br/>(if manifest.json + .sig exist)<br/>1. Verify manifest.json.sig (hex Ed25519)<br/>2. SHA-256 check every listed file"]
-    FAIL_MSIG(["FAIL — Exit 11<br/>Manifest signature invalid"])
-    FAIL_MHASH(["FAIL — Exit 10<br/>Missing file or hash mismatch"])
+    S3_REQ["Step 3: Required Files &amp; Signatures<br/>Files (exit 10): manifest.json, report.html, JSONL ledger<br/>Sigs (exit 11): manifest.json.sig, case.db.sig,<br/>seal.json.sig, report.html.sig"]
+    FAIL_REQ_F(["FAIL — Exit 10"])
+    FAIL_REQ_S(["FAIL — Exit 11"])
 
-    S4B{"evidence_payload_included<br/>== true?"}
-    S4_EV["Step 4b: Evidence Payload Check<br/>Read evidence_manifest.json<br/>Validate safe relative paths (no .. / abs / drive)<br/>Stream evidence/&lt;path&gt; -> verify size +<br/>SHA-256, SHA-512, SHA-384, SHA-1, MD5"]
-    FAIL_EV(["FAIL — Exit 10<br/>Missing / unsafe / hash mismatch"])
-    EV_SKIP["WARN: Payload not included<br/>(inventory only)"]
+    S3A["Step 3a: Verify manifest.json.sig (hex Ed25519)"]
+    FAIL_MSIG(["FAIL — Exit 11"])
 
-    %% ── ARTIFACT SIGS ──
-    S5["Step 5: Detached .sig Verification<br/>Loop SIGNED_ARTIFACTS:<br/>case.db, seal.json, report.html, correlation.json<br/>Verify &lt;file&gt;.sig (hex Ed25519)"]
-    FAIL_ASIG(["FAIL — Exit 11<br/>Invalid artifact signature"])
+    S3B["Step 3b: Verify manifest.json Hashes<br/>+ Walk Directory for Unlisted Files<br/>(ignores only top-level keys/ and exports/)"]
+    FAIL_MHASH(["FAIL — Exit 10"])
 
-    %% ── LEDGER & JSONL ──
-    S6["Step 6: Custody Hash Chain (SQLite)<br/>Verify GENESIS -> prev_event_hash -> this_event_hash<br/>across all rows in custody_events"]
-    FAIL_LED(["FAIL — Exit 10<br/>Broken ledger link"])
+    S4["Step 4: Verify Required Artifact Signatures<br/>case.db.sig, seal.json.sig, report.html.sig"]
+    FAIL_ASIG(["FAIL — Exit 11"])
 
-    S7["Step 7: JSONL Ledger Cross-Check<br/>Compare every field of &lt;case&gt;_custody_ledger.jsonl<br/>against case.db: custody_events"]
-    FAIL_JSONL(["FAIL — Exit 14<br/>JSONL mismatch"])
+    S5["Step 5: Verify SQLite Custody Hash Chain<br/>GENESIS -> prev_event_hash -> this_event_hash"]
+    FAIL_LED(["FAIL — Exit 10"])
 
-    %% ── MERKLE SEAL ──
-    S8["Step 8: Full Merkle Seal Verification (verify_merkle_seal)<br/>a. schema_version &amp; algorithm == SHA256<br/>b. Recompute artifact_root from derived_artifacts<br/>c. Recompute log_root from custody_events<br/>d. Recompute system_root = SHA256(artifact_root || log_root)<br/>e. Recompute evidence_root from baseline_files<br/>f. Cross-check artifact/log/baseline counts<br/>g. Match seal.investigator_fingerprint vs pubkey<br/>h. Recompute build_hash from parser_version_manifest<br/>i. Verify embedded base64 Ed25519 signature in seal.json"]
-    FAIL_SEAL(["FAIL — Exit 10 / 11 / 12 / 13<br/>Merkle / Sig / Schema / Version drift"])
+    S5B["Step 5b: JSONL ↔ SQLite Cross-Validation<br/>All fields compared"]
+    FAIL_JSONL(["FAIL — Exit 14"])
 
-    %% ── TSA ──
-    S9["Step 9: TSA Token Check (Informational)<br/>Check seal_tsa.tsr presence &amp; size<br/>(WARN: RFC 3161 chain not yet validated)"]
+    S6["Step 6: verify_merkle_seal()<br/>schema_version, artifact_root, log_root, system_root,<br/>evidence_root, counts, investigator_fingerprint,<br/>build_hash, embedded Base64 Ed25519 signature"]
+    FAIL_SEAL(["FAIL — Exit 10 / 11 / 12 / 13"])
 
-    %% ── VERDICT ──
+    S7["Step 7: TSA Token Presence Check<br/>(seal_tsa.tsr size reported;<br/>NOT cryptographically verified)"]
+
     FINAL{"signer_authenticated<br/>== True?"}
-    OK_V(["VERIFIED — Exit 0 (GREEN)<br/>Integrity passed &amp; signer pinned"])
-    OK_IC(["INTERNALLY CONSISTENT;<br/>SIGNER UNAUTHENTICATED — Exit 0 (YELLOW)"])
+    OK_V(["VERIFICATION SUCCESSFUL — Exit 0"])
+    OK_IC(["INTERNALLY CONSISTENT;<br/>SIGNER UNAUTHENTICATED — Exit 0"])
 
-    %% ── EDGES ──
     START --> S0
     S0 -->|"missing"| FAIL_KEY
     S0 -->|"found"| S1
     S1 -->|"missing"| FAIL_MISS
     S1 -->|"ok"| S2
     S2 -->|"corrupt"| FAIL_DB
-    S2 -->|"ok"| S3
+    S2 -->|"ok"| S2B
 
-    S3 -->|"yes"| S3_CHECK
-    S3_CHECK -->|"no"| FAIL_PIN
-    S3_CHECK -->|"yes"| PIN_OK
-    S3 -->|"no"| S3_ALLOW
-    S3_ALLOW -->|"no"| FAIL_PIN
-    S3_ALLOW -->|"yes"| PIN_WARN
+    S2B -->|"yes"| S2B_MATCH
+    S2B_MATCH -->|"no"| FAIL_PIN
+    S2B_MATCH -->|"yes"| PIN_OK
+    S2B -->|"no"| S2B_ALLOW
+    S2B_ALLOW -->|"no"| FAIL_PIN
+    S2B_ALLOW -->|"yes"| PIN_WARN
 
-    PIN_OK & PIN_WARN --> S4
-    S4 -->|"bad sig"| FAIL_MSIG
-    S4 -->|"bad hash"| FAIL_MHASH
-    S4 -->|"ok"| S4B
-
-    S4B -->|"yes"| S4_EV
-    S4_EV -->|"mismatch"| FAIL_EV
-    S4_EV -->|"ok"| S5
-    S4B -->|"no"| EV_SKIP
-    EV_SKIP --> S5
-
-    S5 -->|"bad sig"| FAIL_ASIG
-    S5 -->|"ok"| S6
-    S6 -->|"broken"| FAIL_LED
-    S6 -->|"ok"| S7
-    S7 -->|"mismatch"| FAIL_JSONL
-    S7 -->|"ok"| S8
-    S8 -->|"mismatch"| FAIL_SEAL
-    S8 -->|"ok"| S9
-    S9 --> FINAL
+    PIN_OK & PIN_WARN --> S3_REQ
+    S3_REQ -->|"missing file"| FAIL_REQ_F
+    S3_REQ -->|"missing sig"| FAIL_REQ_S
+    S3_REQ -->|"ok"| S3A
+    S3A -->|"invalid"| FAIL_MSIG
+    S3A -->|"valid"| S3B
+    S3B -->|"mismatch / unlisted"| FAIL_MHASH
+    S3B -->|"ok"| S4
+    S4 -->|"invalid"| FAIL_ASIG
+    S4 -->|"valid"| S5
+    S5 -->|"broken"| FAIL_LED
+    S5 -->|"valid"| S5B
+    S5B -->|"mismatch"| FAIL_JSONL
+    S5B -->|"valid"| S6
+    S6 -->|"failed"| FAIL_SEAL
+    S6 -->|"valid"| S7
+    S7 --> FINAL
     FINAL -->|"yes"| OK_V
     FINAL -->|"no"| OK_IC
 ```
@@ -591,36 +572,33 @@ flowchart TD
 
 | Code | Constant | Meaning |
 |---:|---|---|
-| `0` | `EXIT_OK` | All checks passed (`VERIFIED` if pinned, `INTERNALLY CONSISTENT; SIGNER UNAUTHENTICATED` if `--allow-unpinned`). |
-| `1` | `EXIT_GENERAL` | Missing required files, missing public key/cert, or SQLite corruption. |
-| `10` | `EXIT_MERKLE_MISMATCH` | Manifest file hash mismatch, evidence payload mismatch, broken ledger chain, or Merkle root / count mismatch. |
-| `11` | `EXIT_SIGNATURE_INVALID` | Fingerprint pin mismatch, unpinned signer without `--allow-unpinned`, or invalid Ed25519 signature (manifest, artifact `.sig`, or `seal.json`). |
-| `12` | `EXIT_SCHEMA_MISMATCH` | Missing/incompatible `schema_version` in `seal.json`. |
-| `13` | `EXIT_VERSION_DRIFT` | `build_hash` does not match `SHA256(parser_version_manifest)`. |
-| `14` | `EXIT_JSONL_MISMATCH` | `*_custody_ledger.jsonl` differs from `case.db: custody_events`. |
-
-#### CLI Verification Modes
-- **`verify <case_dir>`**: Checks the extracted case directory on disk (reads `evidence/<path>` directly from disk).
-- **`verify-bundle <file.zip>`**: Does **not** extract the whole archive into a case folder; copies only `case.db`, `seal.json`, public key, and optional custody ledger to a temp directory, and streams/hashes all other ZIP members in place (with a 64 GiB uncompressed cap).
+| `0` | `EXIT_OK` | Passed (`VERIFICATION SUCCESSFUL` if pinned, `INTERNALLY CONSISTENT; SIGNER UNAUTHENTICATED` if `--allow-unpinned`). |
+| `1` | `EXIT_GENERAL` | Missing public key/cert, missing `case.db`/`seal.json`, or SQLite corruption. |
+| `10` | `EXIT_MERKLE_MISMATCH` | Missing `manifest.json`/`report.html`/JSONL, manifest hash mismatch, unlisted file, broken ledger chain, or Merkle root/count mismatch. |
+| `11` | `EXIT_SIGNATURE_INVALID` | Missing or mismatched signer pin (without `--allow-unpinned`), missing/invalid required `.sig`, or invalid `seal.json` signature. |
+| `12` | `EXIT_SCHEMA_MISMATCH` | Missing `schema_version` in `seal.json`. |
+| `13` | `EXIT_VERSION_DRIFT` | `build_hash` mismatch vs `parser_version_manifest`. |
+| `14` | `EXIT_JSONL_MISMATCH` | `case_custody_ledger.jsonl` differs from `case.db: custody_events`. |
 
 ---
 
 ### 4. Key Lifecycle & Cryptographic Identity Graph
 
-**Sources:** `core/crypto.py`, `core/export.py`, `xtractr_verify.py`
+**Sources:** `core/crypto.py` ([L1-L205](core/crypto.py#L1-L205)), `main.py` ([L70-L99](main.py#L70-L99)), `xtractr_verify.py` ([L738-L759](xtractr_verify.py#L738-L759))
 
 ```mermaid
 flowchart TD
-    PASS["Passphrase<br/>(XTRACTR_PASSPHRASE or getpass prompt)"]
+    PASS["Passphrase<br/>(--passphrase CLI flag or getpass prompt)"]
     GEN["IdentityManager._generate_keys()<br/>ed25519.Ed25519PrivateKey.generate()"]
     PRIV["keys/investigator.pem<br/>PKCS8 PEM + BestAvailableEncryption<br/>chmod 0600"]
     PUB["keys/investigator.pub<br/>SubjectPublicKeyInfo PEM"]
-    CERT["keys/investigator.crt<br/>Self-signed X.509 (5-yr validity)<br/>O=XtractR Forensic Lab, CN=Forensic Investigator, C=IN"]
-    LEGACY["Legacy unencrypted key fallback<br/>(auto re-encrypted with passphrase)"]
+    CERT["keys/investigator.crt<br/>Self-signed X.509 (5-yr validity)"]
+    FP_PRINT["main.py init prints:<br/>Investigator Public Key Fingerprint (SHA-256)"]
+    LEGACY["Legacy unencrypted key fallback<br/>(re-encrypted on load)"]
 
     subgraph SIGN["Signing Operations (ExportManager)"]
         S_SEAL["seal.json embedded 'signature'<br/>(Base64 Ed25519 over canonical_json)"]
-        S_DET["Detached .sig files (Hex Ed25519):<br/>seal.json.sig, case.db.sig, report.html.sig,<br/>correlation.json.sig, manifest.json.sig,<br/>*_custody_ledger.jsonl.sig"]
+        S_DET["Detached .sig files (Hex Ed25519):<br/>seal.json.sig, case.db.sig, report.html.sig,<br/>manifest.json.sig, case_custody_ledger.jsonl.sig"]
     end
 
     subgraph BUNDLE["Shipped in Export ZIP"]
@@ -628,23 +606,21 @@ flowchart TD
         B_CRT["investigator.crt (if exists)"]
     end
 
-    subgraph VERIFY["Verification Trust Anchor"]
-        OOB["Out-of-Band Trusted Fingerprint<br/>(--expect-fingerprint)"]
-        PIN_CHECK{"SHA-256 fingerprint match?"}
-        V_TRUST["VERIFIED<br/>(signer authenticated)"]
-        V_WARN["INTERNALLY CONSISTENT;<br/>SIGNER UNAUTHENTICATED"]
-        V_FAIL["FAIL — Exit 11"]
+    subgraph VERIFY["Verification Signer Pinning"]
+        OOB["Out-of-Band Pin (--expect-fingerprint)"]
+        PIN_CHECK{"SHA-256(DER SPKI) matches?"}
+        V_TRUST["VERIFICATION SUCCESSFUL (Exit 0)"]
+        V_WARN["INTERNALLY CONSISTENT;<br/>SIGNER UNAUTHENTICATED (Exit 0)"]
+        V_FAIL["FAIL (Exit 11)"]
     end
 
     PASS --> GEN
-    GEN --> PRIV
-    GEN --> PUB
-    GEN --> CERT
+    GEN --> PRIV & PUB & CERT
+    PUB --> FP_PRINT
     PRIV -->|"load_or_generate_keys()"| LEGACY
     LEGACY -->|"re-saves encrypted"| PRIV
 
-    PRIV -->|"sign_data()"| S_SEAL
-    PRIV -->|"sign_data()"| S_DET
+    PRIV -->|"sign_data()"| S_SEAL & S_DET
     PUB -->|"copied on export"| B_PUB
     CERT -->|"copied on export"| B_CRT
 
@@ -653,194 +629,170 @@ flowchart TD
     OOB --> PIN_CHECK
     PIN_CHECK -->|"match"| V_TRUST
     PIN_CHECK -->|"no pin + --allow-unpinned"| V_WARN
-    PIN_CHECK -->|"mismatch or no pin"| V_FAIL
+    PIN_CHECK -->|"mismatch or neither flag"| V_FAIL
 ```
 
 ---
 
 ### 5. Chain-of-Custody Event Graph (Dual SQLite + JSONL Ledger)
 
-**Sources:** `core/database.py`, `core/environment.py`, `main.py`, `core/export.py`
+**Sources:** `core/database.py` ([L106-L165](core/database.py#L106-L165)), `core/environment.py` ([L1-L74](core/environment.py#L1-L74)), `core/export.py` ([L44-L60](core/export.py#L44-L60)), `main.py`
+
+> Successful plugin runs are recorded in the **`plugin_runs`** table, **not** in `custody_events`. Only plugin failures/tampering (`PLUGIN_LOAD_FAIL`, `PLUGIN_SOURCE_TAMPERED`, `PLUGIN_RESOURCE_LIMIT`, `PLUGIN_TIMEOUT`, `PLUGIN_ERROR`, `ENGINE_ERROR`) write to `custody_events`.
 
 ```mermaid
 flowchart LR
     G["GENESIS_HASH_0000...0000"]
 
     E1["CASE_INIT<br/>(actor: USER)"]
-    E2["ENVIRONMENT_HASH<br/>Merkle root of core/*.py &amp; plugins/*.py<br/>(actor: SYSTEM)"]
-    E3["EVIDENCE_ACQUIRED<br/>source_path recorded<br/>(actor: SYSTEM)"]
-    E4["BASELINE_COMPLETE<br/>(or BASELINE_ERROR)<br/>N files, total bytes"]
-    E5["Plugin Run Events<br/>(success / errors logged)"]
-    E6["PROCESSING_COMPLETE<br/>Timeline &amp; Correlation done"]
-    E7["REPORT_GENERATED<br/>HTML report created"]
-    E8["TOCTOU_VERIFIED<br/>(or TOCTOU_TAMPER_DETECTED -> Exit 10)"]
-    E9["SEAL_INIT<br/>Last legal custody event"]
-    STOP["NO EVENTS AFTER SEAL<br/>(would break seal.log_root)"]
+    E2["ENVIRONMENT_HASH<br/>Merkle root of core/*.py &amp; plugins/*.py"]
+    E3["EVIDENCE_ACQUIRED<br/>source_path recorded"]
+    E4["BASELINE_COMPLETE<br/>(or BASELINE_ERROR per failed file)"]
+    E5["PROCESSING_COMPLETE<br/>Timeline &amp; Correlation finished"]
+    E6["REPORT_GENERATED<br/>HTML report created"]
+    E7["TOCTOU_VERIFIED<br/>(or TOCTOU_TAMPER_DETECTED -> Exit 10)"]
+    E8["TSA_REQUESTED<br/>Last custody event before DB snapshot"]
+    STOP["DB Snapshot &amp; Seal<br/>NO events written after this point"]
 
     G -->|"prev_event_hash"| E1
-    E1 -->|"this_event_hash"| E2
-    E2 -->|"this_event_hash"| E3
-    E3 -->|"this_event_hash"| E4
-    E4 -->|"this_event_hash"| E5
-    E5 -->|"this_event_hash"| E6
-    E6 -->|"this_event_hash"| E7
-    E7 -->|"this_event_hash"| E8
-    E8 -->|"this_event_hash"| E9
-    E9 -.->|"frozen &amp; Merkle-rooted"| STOP
+    E1 --> E2 --> E3 --> E4 --> E5 --> E6 --> E7 --> E8
+    E8 -.->|"Merkle-rooted into seal.log_root"| STOP
+
+    subgraph PLUGIN_LOG["Plugin Error Events (Only on Failure)"]
+        PE["PLUGIN_LOAD_FAIL / PLUGIN_SOURCE_TAMPERED /<br/>PLUGIN_RESOURCE_LIMIT / PLUGIN_TIMEOUT /<br/>PLUGIN_ERROR / ENGINE_ERROR"]
+    end
+    PE -.->|"inserted between E4 and E5 if triggered"| E5
 
     subgraph STORAGE["Dual Storage (Every log_event() writes both)"]
         SQL["case.db: custody_events<br/>SHA256(ts|action|details|source_hash|prev_hash|actor)"]
-        JSONL["&lt;case&gt;_custody_ledger.jsonl<br/>Append-only twin"]
+        JSONL["case_custody_ledger.jsonl<br/>Append-only twin (flush + fsync)"]
     end
 
-    E1 & E2 & E3 & E4 & E5 & E6 & E7 & E8 & E9 --> SQL
-    E1 & E2 & E3 & E4 & E5 & E6 & E7 & E8 & E9 --> JSONL
-    SQL <-->|"field-by-field cross-check<br/>(Exit 14 on mismatch)"| JSONL
+    E1 & E2 & E3 & E4 & E5 & E6 & E7 & E8 --> SQL
+    E1 & E2 & E3 & E4 & E5 & E6 & E7 & E8 --> JSONL
+    SQL <-->|"field-by-field cross-check (Exit 14)"| JSONL
 ```
 
 ---
 
-### 6. TOCTOU & Tamper Detection Attack-Path Graph
+### 6. Tamper Detection & Verified Test Coverage Graph
 
-**Sources:** `core/baseline.py`, `core/plugin_engine.py`, `core/export.py`, `xtractr_verify.py`
+**Sources:** `tests/test_security_phase1.py`, `tests/test_toctou.py`, `tests/test_mutation.py`, `tests/test_phase15.py`, `tests/test_database.py`, `tests/test_jsonl_ledger.py`, `tests/test_ledger.py`, `tests/test_crypto.py`, `tests/test_key_encryption.py`, `tests/test_signing.py`
+
+> Every attack node below is backed by a **passing test** in the suite. Note that plugin `.py` source re-hashing runs in the **parent process** (`core/plugin_engine.py` [L260-L280](core/plugin_engine.py#L260-L280)), not the child worker; it is omitted below because no current pytest directly asserts `PLUGIN_SOURCE_TAMPERED`.
 
 ```mermaid
 flowchart TD
-    %% ── ATTACKS ──
-    A1["Attack: Modify / add / delete<br/>evidence file before export"]
-    A2["Attack: Modify plugin .py file<br/>between discovery and execution"]
-    A3["Attack: Tamper with evidence/&lt;path&gt;<br/>inside exported ZIP"]
-    A4["Attack: Path traversal (../ or abs)<br/>in evidence_manifest.json"]
-    A5["Attack: Sneak unlisted extra file<br/>into exported ZIP"]
-    A6["Attack: Edit report.html / case.db /<br/>correlation.json / seal.json"]
-    A7["Attack: Delete / reorder row in<br/>custody_events or edit JSONL"]
-    A8["Attack: Replace ALL files AND<br/>investigator.pub with attacker key"]
-    A9["Gap: Modify *_custody_ledger.jsonl.sig<br/>only (without changing JSONL)"]
-    A10["Gap: Replace / forge seal_tsa.tsr<br/>or alter OS clock"]
-
-    %% ── GUARDS ──
-    G1["Caught by Export TOCTOU Guard<br/>_build_evidence_hash_report() -> Exit 10"]
-    G2["Caught by Child Process Hash Check<br/>_run_plugin_isolated() -> status='TAMPERED'"]
-    G3["Caught by 5-Hash Payload Check<br/>evidence_manifest.json -> Exit 10"]
-    G4["Caught by PurePosixPath / Segment Check<br/>export.py &amp; xtractr_verify.py -> Exit 10"]
-    G5["Caught by verify-bundle Extra-Entry Check<br/>(manifest + expected evidence set)"]
-    G6["Caught by manifest.json + Detached .sig<br/>+ Merkle Roots -> Exit 10 / 11"]
-    G7["Caught by Hash Chain + JSONL Cross-Check<br/>+ log_root -> Exit 10 / 14"]
-    G8["Caught by Out-of-Band Fingerprint Pin<br/>--expect-fingerprint -> Exit 11"]
-    G9["Caught by manifest.json SHA-256,<br/>NOT checked directly in SIGNED_ARTIFACTS"]
-    G10["NOT caught (WARNING only:<br/>RFC 3161 chain not validated)"]
-
-    A1 --> G1
-    A2 --> G2
-    A3 --> G3
-    A4 --> G4
-    A5 --> G5
-    A6 --> G6
-    A7 --> G7
-    A8 --> G8
-    A9 -.-> G9
-    A10 -.-> G10
+    A1["Modify text / binary evidence file after scan"] --> G1["Export check_drift() -> Exit 10<br/>(test_toctou.py, test_security_phase1.py, test_phase15.py)"]
+    A2["Add new evidence file after scan"] --> G2["Export check_drift() -> Exit 10<br/>(test_security_phase1.py)"]
+    A3["Delete evidence file after scan"] --> G3["Export check_drift() -> Exit 10<br/>(test_security_phase1.py)"]
+    A4["Remove source_path / unopenable VFS / BASELINE_ERROR"] --> G4["Export fail-closed abort -> Exit 10<br/>(test_security_phase1.py)"]
+    A5["Edit report.html &amp; delete manifest/sigs"] --> G5["Required file/sig check -> Exit 10 / 11<br/>(test_security_phase1.py)"]
+    A6["Delete manifest.json, report.html, or JSONL ledger"] --> G6["Required file check -> Exit 10<br/>(test_security_phase1.py)"]
+    A7["Delete manifest.json.sig, case.db.sig, seal.json.sig, or report.html.sig"] --> G7["Required sig check -> Exit 11<br/>(test_security_phase1.py)"]
+    A8["Plant unlisted top-level or nested file"] --> G8["Directory walk vs manifest -> Exit 10<br/>(test_security_phase1.py)"]
+    A9["Wrong fingerprint or neither pin flag supplied"] --> G9["Signer pin check -> Exit 11<br/>(test_security_phase1.py)"]
+    A10["Mutate or reorder derived_artifacts in case.db"] --> G10["artifact_root mismatch -> Exit 10<br/>(test_mutation.py)"]
+    A11["Modify custody_events row in case.db"] --> G11["Hash chain + log_root + JSONL check<br/>(test_mutation.py, test_phase15.py, test_database.py, test_jsonl_ledger.py, test_ledger.py)"]
+    A12["Modify seal.json field or replay altered system_root"] --> G12["Signature / Merkle mismatch -> Exit 10 / 11<br/>(test_mutation.py)"]
+    A13["Verify tampered bytes against Ed25519 signature"] --> G13["InvalidSignature -> False<br/>(test_crypto.py, test_key_encryption.py, test_signing.py)"]
 ```
-
-> **Known code bug noted during inspection:** In `core/export.py`, line 43 assigns `evidence_report = self._build_evidence_hash_report(...)`, while lines 224 and 245 reference `evidence_manifest` (undefined inside `create_bundle()`), causing a `NameError` at export time until aligned to `evidence_report`.
 
 ---
 
 ### 7. Plugin Execution & Derived Artifact Lineage Graph
 
-**Sources:** `core/plugin_engine.py`, `core/artifact_validator.py`, `plugins/*.py`
+**Sources:** `core/plugin_engine.py` ([L1-L411](core/plugin_engine.py#L1-L411)), `core/artifact_validator.py`, `plugins/*.py`
+
+> In `core/plugin_engine.py`, `derived_artifacts` inserts `(execution_id, artifact_type, source_path, sha256, plugin_name, plugin_version, timestamp_utc, details, actor)` at [L372-L386](core/plugin_engine.py#L372-L386) — `output_path` is **never populated** (remains `NULL`).
 
 ```mermaid
 flowchart TD
     VFS["VFS (from source_path)<br/>Reconstructed per child process"]
-    DISC["Sorted Plugin Discovery<br/>(INV-002 deterministic order)<br/>+ SHA-256 source hash"]
+    DISC["Sorted Plugin Discovery<br/>+ SHA-256 source hash saved in _plugin_hashes"]
+    REHASH["Parent Process TOCTOU Re-Hash<br/>core/plugin_engine.py L260-L280<br/>(status='TAMPERED' + PLUGIN_SOURCE_TAMPERED on mismatch)"]
 
-    subgraph PLUGINS["13 Forensic Plugins (Isolated Child Process)"]
+    subgraph CHILD["Child Process (ProcessPoolExecutor, max_workers=1)"]
+        LIMITS["Unix setrlimit: 512 MB RAM | 30s CPU | 45s wall<br/>Output caps: 100,000 artifacts | 100 MB JSON"]
         P_MSG["Messaging:<br/>whatsapp_detector, whatsapp_parser,<br/>telegram_parser, sms_parser,<br/>instagram_parser, email_parser"]
         P_DEV["Device &amp; User:<br/>calllog_parser, contacts_parser,<br/>accounts_parser, installed_apps_parser"]
         P_ACT["Activity &amp; Media:<br/>chrome_history_parser,<br/>location_parser, media_scanner"]
     end
 
-    subgraph LIMITS["Defense-in-Depth Sandbox (Child Process)"]
-        L_HASH["TOCTOU re-hash plugin .py<br/>before import"]
-        L_RES["Unix setrlimit:<br/>512 MB RAM | 30s CPU | 45s wall"]
-        L_CAP["Output caps:<br/>100,000 artifacts | 100 MB JSON"]
-    end
-
-    VAL["artifact_validator.py<br/>validate_artifact_batch() (INV-004)"]
-    DB_ART["case.db: derived_artifacts<br/>(execution_id, artifact_type, source_path,<br/>output_path, sha256, plugin_name, version, actor)"]
+    VAL["artifact_validator.py<br/>validate_artifact_batch()"]
+    DB_ART["case.db: derived_artifacts<br/>(output_path is always NULL)"]
     DB_RUN["case.db: plugin_runs<br/>(plugin_name, plugin_source_hash,<br/>status, artifacts_count, error_msg)"]
-    MERKLE_A["seal.artifact_root<br/>+ artifact_count"]
+    MERKLE_A["seal.artifact_root + artifact_count"]
     MERKLE_B["seal.build_hash<br/>= SHA256(parser_version_manifest)"]
 
-    DISC --> LIMITS
+    DISC --> REHASH
+    REHASH -->|"hash matches"| LIMITS
     VFS --> P_MSG & P_DEV & P_ACT
     LIMITS --> P_MSG & P_DEV & P_ACT
     P_MSG & P_DEV & P_ACT --> VAL
     VAL --> DB_ART
-    DISC --> DB_RUN
+    REHASH -.->|"status='TAMPERED' if changed"| DB_RUN
+    LIMITS --> DB_RUN
     DB_ART --> MERKLE_A
     DB_RUN --> MERKLE_B
 ```
 
 ---
 
-### 8. Timeline → Correlation → Report Data Flow Graph
+### 8. Timeline, Correlation & Report Data Flow Graph
 
-**Sources:** `core/timeline.py`, `core/correlation.py`, `core/reporting/generator.py`, `core/reporting/template.py`
+**Sources:** `core/timeline.py` ([L1-L79](core/timeline.py#L1-L79)), `core/correlation.py` ([L1-L50](core/correlation.py#L1-L50)), `core/reporting/generator.py` ([L1-L326](core/reporting/generator.py#L1-L326)), `main.py` ([L141-L157](main.py#L141-L157))
+
+> `CorrelationEngine.run_correlations()` returns results in memory — `main.py` does **not** write any correlation file, and `report.html` queries `case.db` directly.
 
 ```mermaid
 flowchart LR
     DA["case.db: derived_artifacts"]
+    CE["case.db: custody_events"]
+    BF["case.db: baseline_files"]
 
     subgraph TL["TimelineEngine (core/timeline.py)"]
-        TL_SORT["Deterministic sort (INV-002):<br/>(timestamp, type, source, actor)<br/>JSON parsed safely (no eval)"]
+        TL_SORT["Deterministic sort:<br/>(timestamp, type, source, actor)"]
         TL_JSON["timeline.json"]
         TL_CSV["timeline.csv<br/>(details truncated to 500 chars)"]
     end
 
     subgraph CORR["CorrelationEngine (core/correlation.py)"]
-        C_ACT["top_actors<br/>(SMS / CALL_LOG / CONTACT != DEVICE)"]
-        C_HM["activity_heatmap<br/>(24-hour UTC distribution)"]
-        C_GAP["suspicious_gaps<br/>(inactivity > 6 hours)"]
-        C_JSON["correlation.json<br/>+ correlation.json.sig"]
+        C_RUN["top_actors + activity_heatmap<br/>(in-memory dict only — NO file written)"]
     end
 
-    subgraph REP["Report Generator (core/reporting/)"]
-        R_HTML["report.html<br/>+ report.html.sig<br/>(embeds ledger, artifacts, summary)"]
+    subgraph REP["Report Generator (core/reporting/generator.py)"]
+        R_HTML["report.html + report.html.sig<br/>(queries case.db directly)"]
     end
 
     MAN["manifest.json (SHA-256)"]
 
     DA --> TL_SORT
     TL_SORT --> TL_JSON & TL_CSV
-    DA --> C_ACT & C_HM & C_GAP
-    C_ACT & C_HM & C_GAP --> C_JSON
-    DA & TL_JSON & C_JSON --> R_HTML
-    TL_JSON & TL_CSV & C_JSON & R_HTML --> MAN
+    DA --> C_RUN
+    DA & CE & BF --> R_HTML
+    TL_JSON & TL_CSV & R_HTML --> MAN
 ```
 
 ---
 
 ### 9. End-to-End Case Lifecycle State Machine
 
-**Sources:** `main.py`
+**Source:** `main.py` ([L22-L174](main.py#L22-L174))
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Initialized: init
+    [*] --> Initialized: init (prints SHA-256 fingerprint)
     Initialized --> EvidenceLinked: ingest
     EvidenceLinked --> Baselined: scan
-    Baselined --> Parsed: run-plugins (isolated child procs)
-    Parsed --> Processed: process (Timeline + Correlation)
-    Processed --> Reported: report (HTML Report)
-    Reported --> Exported: export / create_bundle()
-    Exported --> Verified: xtractr_verify.py
-    Exported --> Rollback: Exception during export (cleans temp sigs/zip)
-    Rollback --> Reported: Re-try export safely
+    Baselined --> Parsed: run-plugins
+    Parsed --> Processed: process
+    Processed --> Reported: report
+    Reported --> Exported: export
+    Exported --> Verified: xtractr_verify.py verify
 
     note right of Initialized
-        Creates keys/, case.db,
+        Creates keys/ &amp; case.db;
         logs CASE_INIT + ENVIRONMENT_HASH
     end note
 
@@ -850,71 +802,59 @@ stateDiagram-v2
     end note
 
     note right of Exported
-        DB sealed — NO db.log_event()
-        allowed after create_bundle()
+        DB sealed after TSA_REQUESTED —
+        NO db.log_event() allowed after create_bundle()
     end note
 ```
 
 ---
 
-### 10. RFC 3161 Timestamping (TSA) & Failure Taxonomy Graph
+### 10. RFC 3161 Timestamping (TSA) Flow
 
-**Sources:** `core/tsa.py`, `core/failure_taxonomy.py`, `main.py`
+**Sources:** `core/export.py` ([L39-L58](core/export.py#L39-L58), [L163-L177](core/export.py#L163-L177)), `core/tsa.py` ([L1-L108](core/tsa.py#L1-L108))
+
+> `TSAClient.request_timestamp()` hashes its input bytes internally with SHA-256, so `core/export.py` passes the **raw finished `seal.json` bytes** (not a pre-computed digest). Any stale `seal_tsa.tsr` is deleted at the start of export, and `xtractr_verify.py` only reports token presence/size (it does **not** cryptographically verify the `.tsr`).
 
 ```mermaid
 flowchart TD
-    subgraph TSA["RFC 3161 External Time Anchor (core/tsa.py)"]
-        SEAL_B["canonical_json(seal.json)"]
-        SHA["SHA-256 digest -> ASN.1 DER TimeStampReq<br/>(OID 2.16.840.1.101.3.4.2.1, CertReq=TRUE)"]
-        POST["HTTP POST -> XTRACTR_TSA_URL<br/>(default: https://freetsa.org/tsr, timeout 15s)"]
-        TSR["seal_tsa.tsr saved &amp; packed in ZIP"]
-        DEG["TSA_UNREACHABLE warning<br/>(non-fatal degraded mode: local time only)"]
-    end
+    DEL["Start of create_bundle():<br/>Delete any stale seal_tsa.tsr"]
+    LOG["Before DB snapshot:<br/>Log TSA_REQUESTED in custody_events"]
+    SNAP["Snapshot DB &amp; compute Merkle roots<br/>(NO custody_events written after this point)"]
+    SEAL["Write finished canonical seal.json bytes"]
+    REQ["TSAClient().request_timestamp(seal_bytes)<br/>SHA-256(seal_bytes) -> ASN.1 DER TimeStampReq<br/>POST https://freetsa.org/tsr (timeout 15s)"]
+    SAVE["HTTP 200 -> save seal_tsa.tsr<br/>&amp; include in manifest.json + ZIP"]
+    MISS["Error / non-200 -> log warning<br/>Continue without seal_tsa.tsr"]
+    VER["xtractr_verify.py Step 7:<br/>Presence &amp; byte size only<br/>(NOT cryptographically verified)"]
 
-    SEAL_B --> SHA --> POST
-    POST -->|"HTTP 200"| TSR
-    POST -->|"error / non-200"| DEG
-
-    subgraph FAIL["Failure Taxonomy (core/failure_taxonomy.py -> fail_hard())"]
-        F1["VALIDATION_ERROR -> Exit 1 (ERROR)"]
-        F2["RESOURCE_LIMIT (MemoryError) -> Exit 2 (ERROR)"]
-        F3["TIMEOUT (TimeoutError) -> Exit 3 (ERROR)"]
-        F4["PARSER_EXCEPTION -> Exit 4 (ERROR)"]
-        F5["SCHEMA_DRIFT -> Exit 5 (WARNING)"]
-        F6["CORRUPTED_INPUT (OSError/Decode) -> Exit 6 (ERROR)"]
-        F10["MERKLE_MISMATCH -> Exit 10 (CRITICAL)"]
-        F11["SIGNATURE_INVALID -> Exit 11 (CRITICAL)"]
-        F13["VERSION_DRIFT -> Exit 13 (WARNING)"]
-        F78["ENVIRONMENT_NONDETERMINISM -> Exit 78 (CRITICAL)"]
-    end
-
-    EXC["Unhandled Exception in main.py"] -->|"classify_exception()"| F1 & F2 & F3 & F4 & F6
+    DEL --> LOG --> SNAP --> SEAL --> REQ
+    REQ -->|"HTTP 200"| SAVE --> VER
+    REQ -->|"unavailable"| MISS --> VER
 ```
 
 ---
 
 ### 11. Test Suite & Verification Parity Graph
 
-**Sources:** `tests/test_*.py`, `xtractr_verify.py` (`self-test`), `core/integrity.py`
+**Sources:** `tests/test_*.py` (15 files), `xtractr_verify.py` (`self_test_integrity_parity` [L918-L1025](xtractr_verify.py#L918-L1025)), `core/integrity.py`
 
 ```mermaid
 flowchart TD
     CORE["core/integrity.py<br/>canonical_json()<br/>compute_merkle_root()<br/>compute_system_root()<br/>hash_artifact()"]
     VER["xtractr_verify.py<br/>Independent duplicated implementations"]
-    PARITY["xtractr_verify.py self-test<br/>self_test_integrity_parity()<br/>Asserts 100% identical outputs"]
+    PARITY["xtractr_verify.py self-test<br/>self_test_integrity_parity()"]
 
     CORE --> PARITY
     VER --> PARITY
 
-    subgraph TESTS["Automated Test Suite (tests/)"]
-        T_CRYPTO["Crypto &amp; Keys:<br/>test_crypto.py<br/>test_key_encryption.py"]
-        T_LEDGER["DB &amp; Custody Ledger:<br/>test_database.py<br/>test_jsonl_ledger.py"]
-        T_SEC["Security &amp; Integrity:<br/>test_toctou.py<br/>test_mutation.py<br/>test_audit_remediation.py"]
-        T_SYS["VFS, Determinism &amp; E2E:<br/>test_vfs.py<br/>test_determinism.py<br/>test_integration.py<br/>test_benchmark.py"]
+    subgraph TESTS["Automated Test Suite (15 test_*.py files)"]
+        T_CRYPTO["Crypto, Keys &amp; Signing:<br/>test_crypto.py<br/>test_key_encryption.py<br/>test_signing.py<br/>test_merkle.py"]
+        T_LEDGER["DB &amp; Custody Ledger:<br/>test_database.py<br/>test_jsonl_ledger.py<br/>test_ledger.py"]
+        T_SEC["Security, Tamper &amp; Phase 15:<br/>test_security_phase1.py<br/>test_toctou.py<br/>test_mutation.py<br/>test_phase15.py"]
+        T_SYS["VFS, Accuracy, Determinism &amp; E2E:<br/>test_vfs.py<br/>test_benchmark.py<br/>test_determinism.py<br/>test_integration.py"]
     end
 
-    T_CRYPTO -->|"validates signing &amp; PEM encryption"| CORE
-    T_LEDGER -->|"validates SQLite + JSONL chain"| CORE
-    T_SEC -->|"validates TOCTOU, tamper detection &amp; fixes"| VER
-    T_SYS -->|"validates VFS backends, INV-002 &amp; full pipeline"| CORE
+    T_CRYPTO -->|"signing, PEM encryption &amp; Merkle math"| CORE
+    T_LEDGER -->|"SQLite + JSONL hash chains"| CORE
+    T_SEC -->|"TOCTOU, pinning, unlisted files, tamper detection"| VER
+    T_SYS -->|"VFS backends, 254 golden artifacts, determinism, CLI E2E"| CORE
 ```

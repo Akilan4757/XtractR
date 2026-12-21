@@ -33,7 +33,7 @@ docker-build: ## Build the Docker image
 	docker build -t xtractr:latest .
 
 docker-test: docker-build ## Build and run tests inside Docker
-	docker run --rm xtractr:latest make test-all
+	docker run --rm --entrypoint make xtractr:latest test-all
 
 # --- Utilities ---
 

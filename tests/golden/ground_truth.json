@@ -116,7 +116,7 @@
     },
     {
       "artifact_type": "MEDIA",
-      "expected_count": 55,
+      "expected_count": 60,
       "parser": "Media Scanner",
       "sample_verification": [
         {
@@ -144,5 +144,5 @@
       "file_should_not_match": "document.txt"
     }
   ],
-  "total_expected_artifacts": 249
+  "total_expected_artifacts": 254
 }

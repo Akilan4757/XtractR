@@ -81,6 +81,7 @@ def main():
         # Identity
         id_mgr = IdentityManager(os.path.join(args.output, "keys"))
         id_mgr.load_or_generate_keys(passphrase_bytes)
+        fingerprint = id_mgr.get_public_key_fingerprint()
         
         # DB
         db = CaseDatabase(os.path.join(args.output, "case.db"))
@@ -93,6 +94,8 @@ def main():
 
         db.close()
         logger.info(f"Case {args.case_id} initialized at {args.output} (Investigator: {args.investigator_name})")
+        logger.info(f"Investigator Public Key Fingerprint (SHA-256): {fingerprint}")
+        print(f"Investigator Public Key Fingerprint (SHA-256): {fingerprint}")
         return
 
     # Load Context for other commands
