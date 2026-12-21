@@ -298,6 +298,8 @@ See [LICENSE](LICENSE) for full terms. You may use this software for personal, n
 
 All 12 graphs below match the actual CLI codebase after the security, test, and Docker fixes.
 
+**Color Legend (Consistent Across All 12 Graphs):** Sky Blue = Atomic Primitives · Slate = Runtime/Env · Purple = Identity & Keys · Royal Blue = Evidence & VFS · Cyan = Baseline · Teal = Plugins · Indigo = `case.db` & Ledger · Amber = Processing/Reports/Warnings · Crimson = Export/Seal/Failures · Emerald Green = Verifier/Pass · Magenta = Tests
+
 ### Table of Contents
 
 1. [Evidence Source & Export Bundle Linking Graph](#1-evidence-source--export-bundle-linking-graph)
@@ -380,6 +382,30 @@ flowchart TD
 
     MAN --> Z_FILES
     Z_FILES -->|"verified on disk (no raw evidence inside)"| VER["xtractr_verify.py verify &lt;dir&gt;"]
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style SRC    fill:#172554,stroke:#3b82f6,stroke-width:2px,color:#dbeafe
+    style INGEST fill:#172554,stroke:#60a5fa,stroke-width:2px,color:#dbeafe
+    style DB     fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#e0e7ff
+    style EXPORT fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fee2e2
+    style ZIP    fill:#450a0a,stroke:#f87171,stroke-width:2px,color:#fee2e2
+    class EVID,VFS cSrc
+    class MAIN_ING cEnv
+    class META,CUST_ACQ,ARTS,CUST,PLUG cDb
+    class BASE cBase
+    class RM_TSR,TOCTOU,TSA_REQ,SEAL,TSA_SEND,MAN,Z_FILES cExp
+    class VER cVer
 ```
 
 #### How Each Link Works
@@ -468,6 +494,28 @@ flowchart TD
 
     MAN -->|"SHA-256"| TL_J & TL_C & TSA
     SEAL -.->|"requested over finished seal.json bytes"| TSA
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style TRUST fill:#2e1065,stroke:#a855f7,stroke-width:2px,color:#f3e8ff
+    style L1    fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fee2e2
+    style L2    fill:#450a0a,stroke:#f87171,stroke-width:2px,color:#fee2e2
+    style L3    fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#e0e7ff
+    style L4    fill:#422006,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    class OOB,PUB,CRT cCrypto
+    class MAN,MAN_SIG,DB_SIG,SEAL,SEAL_SIG,REP_SIG,JSONL_SIG,TSA cExp
+    class DB,JSONL,T_ART,T_LOG,T_BASE,T_PLUG,S_ART,S_LOG,S_SYS,S_EV,S_BLD,S_FP cDb
+    class REP,TL_J,TL_C cProc
 ```
 
 #### Actual Bundle Inventory (`core/export.py` [L192-L245](core/export.py#L192-L245))
@@ -577,6 +625,24 @@ flowchart TD
     S7 --> FINAL
     FINAL -->|"yes"| OK_V
     FINAL -->|"no"| OK_IC
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    class START,S0,S1,S2,S3_REQ,S3A,S3B,S4,S5,S5B,S6 cVer
+    class S2B,S2B_MATCH,S2B_ALLOW,PIN_OK,FINAL cCrypto
+    class PIN_WARN,S7,OK_IC cWarn
+    class OK_V cPass
+    class FAIL_KEY,FAIL_MISS,FAIL_DB,FAIL_PIN,FAIL_REQ_F,FAIL_REQ_S,FAIL_MSIG,FAIL_MHASH,FAIL_ASIG,FAIL_LED,FAIL_JSONL,FAIL_SEAL cExp
 ```
 
 #### Exit Codes (`xtractr_verify.py`)
@@ -641,6 +707,26 @@ flowchart TD
     PIN_CHECK -->|"match"| V_TRUST
     PIN_CHECK -->|"no pin + --allow-unpinned"| V_WARN
     PIN_CHECK -->|"mismatch or neither flag"| V_FAIL
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style SIGN   fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fee2e2
+    style BUNDLE fill:#450a0a,stroke:#f87171,stroke-width:2px,color:#fee2e2
+    style VERIFY fill:#052e16,stroke:#22c55e,stroke-width:2px,color:#dcfce7
+    class PASS,GEN,PRIV,PUB,CERT,FP_PRINT,B_PUB,B_CRT,OOB,PIN_CHECK cCrypto
+    class LEGACY,V_WARN cWarn
+    class S_SEAL,S_DET,V_FAIL cExp
+    class V_TRUST cPass
 ```
 
 ---
@@ -682,6 +768,29 @@ flowchart LR
     E1 & E2 & E3 & E4 & E5 & E6 & E7 & E8 --> SQL
     E1 & E2 & E3 & E4 & E5 & E6 & E7 & E8 --> JSONL
     SQL <-->|"field-by-field cross-check (Exit 14)"| JSONL
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style PLUGIN_LOG fill:#042f2e,stroke:#14b8a6,stroke-width:2px,color:#ccfbf1
+    style STORAGE    fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#e0e7ff
+    class G cAtom
+    class E1,E2 cEnv
+    class E3 cSrc
+    class E4 cBase
+    class PE cPlug
+    class E5,E6 cProc
+    class E7,E8,STOP cExp
+    class SQL,JSONL cDb
 ```
 
 ---
@@ -707,6 +816,21 @@ flowchart TD
     A11["Modify custody_events row in case.db"] --> G11["Hash chain + log_root + JSONL check<br/>(test_mutation.py, test_phase15.py, test_database.py, test_jsonl_ledger.py, test_ledger.py)"]
     A12["Modify seal.json field or replay altered system_root"] --> G12["Signature / Merkle mismatch -> Exit 10 / 11<br/>(test_mutation.py)"]
     A13["Verify tampered bytes against Ed25519 signature"] --> G13["InvalidSignature -> False<br/>(test_crypto.py, test_key_encryption.py, test_signing.py)"]
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    class A1,A2,A3,A4,A5,A6,A7,A8,A9,A10,A11,A12,A13 cExp
+    class G1,G2,G3,G4,G5,G6,G7,G8,G9,G10,G11,G12,G13 cTest
 ```
 
 ---
@@ -746,6 +870,24 @@ flowchart TD
     LIMITS --> DB_RUN
     DB_ART --> MERKLE_A
     DB_RUN --> MERKLE_B
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style CHILD fill:#042f2e,stroke:#14b8a6,stroke-width:2px,color:#ccfbf1
+    class VFS cSrc
+    class DISC,REHASH,LIMITS,P_MSG,P_DEV,P_ACT,VAL cPlug
+    class DB_ART,DB_RUN cDb
+    class MERKLE_A,MERKLE_B cExp
 ```
 
 ---
@@ -783,6 +925,25 @@ flowchart LR
     DA --> C_RUN
     DA & CE & BF --> R_HTML
     TL_JSON & TL_CSV & R_HTML --> MAN
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style TL   fill:#422006,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    style CORR fill:#422006,stroke:#fbbf24,stroke-width:2px,color:#fef3c7
+    style REP  fill:#422006,stroke:#d97706,stroke-width:2px,color:#fef3c7
+    class DA,CE,BF cDb
+    class TL_SORT,TL_JSON,TL_CSV,C_RUN,R_HTML cProc
+    class MAN cExp
 ```
 
 ---
@@ -816,6 +977,20 @@ stateDiagram-v2
         DB sealed after TSA_REQUESTED —
         NO db.log_event() allowed after create_bundle()
     end note
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    class Initialized cCrypto
+    class EvidenceLinked cSrc
+    class Baselined cBase
+    class Parsed cPlug
+    class Processed,Reported cProc
+    class Exported cExp
+    class Verified cPass
 ```
 
 ---
@@ -840,6 +1015,22 @@ flowchart TD
     DEL --> LOG --> SNAP --> SEAL --> REQ
     REQ -->|"HTTP 200"| SAVE --> VER
     REQ -->|"unavailable"| MISS --> VER
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    class DEL,LOG,SNAP,SEAL,REQ,SAVE cExp
+    class MISS cWarn
+    class VER cVer
 ```
 
 ---
@@ -868,6 +1059,23 @@ flowchart TD
     T_LEDGER -->|"SQLite + JSONL hash chains"| CORE
     T_SEC -->|"TOCTOU, pinning, unlisted files, tamper detection"| VER
     T_SYS -->|"VFS backends, 254 golden artifacts, determinism, CLI E2E"| CORE
+    classDef cAtom   fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+    classDef cEnv    fill:#334155,stroke:#94a3b8,color:#f8fafc
+    classDef cCrypto fill:#4c1d95,stroke:#c084fc,color:#faf5ff
+    classDef cSrc    fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef cBase   fill:#155e75,stroke:#22d3ee,color:#ecfeff
+    classDef cPlug   fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef cDb     fill:#312e81,stroke:#818cf8,color:#eef2ff
+    classDef cProc   fill:#78350f,stroke:#fbbf24,color:#fffbeb
+    classDef cExp    fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef cVer    fill:#14532d,stroke:#4ade80,color:#f0fdf4
+    classDef cPass   fill:#166534,stroke:#22c55e,stroke-width:3px,color:#ffffff
+    classDef cWarn   fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef cTest   fill:#831843,stroke:#f472b6,color:#fdf2f8
+    style TESTS fill:#3b0764,stroke:#ec4899,stroke-width:2px,color:#fce7f3
+    class CORE cAtom
+    class VER,PARITY cVer
+    class T_CRYPTO,T_LEDGER,T_SEC,T_SYS cTest
 ```
 
 ---
