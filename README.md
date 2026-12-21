@@ -267,7 +267,7 @@ Unified reference containing all 11 architecture, evidence-linking, cryptographi
 
 ### 1. Evidence Folder & Export Linking Graph
 
-**Sources:** `main.py`, `core/ingest.py`, `core/baseline.py`, `core/database.py`, `core/export.py`, `xtractr_verify.py`, `gui/case_manager.py`
+**Sources:** `main.py`, `core/ingest.py`, `core/baseline.py`, `core/database.py`, `core/export.py`, `xtractr_verify.py`
 
 ```mermaid
 flowchart TD
@@ -278,7 +278,7 @@ flowchart TD
 
     %% ── 2. INGEST & VFS ──
     subgraph INGEST["2. Ingest & Virtual Filesystem (No Copy Made)"]
-        MAIN_ING["main.py ingest / gui/case_manager.py ingest_evidence()"]
+        MAIN_ING["main.py ingest"]
         META["case.db: case_metadata<br/>key='source_path' = abspath(source)"]
         CUST_ACQ["case.db: custody_events<br/>EVIDENCE_ACQUIRED"]
         VFS["core/ingest.py: get_vfs(source_path)<br/>DirectoryVFS | ArchiveVFS | TskVFS"]
@@ -307,7 +307,7 @@ flowchart TD
     subgraph EXPORT["4. Export Pipeline (core/export.py: ExportManager.create_bundle)"]
         TOCTOU["TOCTOU Guard: _build_evidence_hash_report()<br/>Re-walks VFS & checks paths == baseline_files"]
         EM["evidence_manifest.json<br/>(5 hashes: SHA-256/512/384/1, MD5<br/>+ size_bytes + mtime)"]
-        README["README_EVIDENCE.md<br/>(served at /api/case/&lt;id&gt;/evidence-readme)"]
+        README["README_EVIDENCE.md<br/>(human-readable 5-hash table)"]
         PAYLOAD["_write_evidence_payload()<br/>Validates relative POSIX path<br/>Re-hashes while streaming to ZIP64"]
         SEAL["seal.json + seal.json.sig<br/>evidence_root = Merkle(baseline_files)<br/>system_root = Merkle(artifact_root, log_root)"]
         MAN["manifest.json + manifest.json.sig<br/>SHA-256 of top-level bundle files<br/>+ evidence_payload_included flag<br/>+ evidence_file_count"]
@@ -345,9 +345,8 @@ flowchart TD
     DB --> ZIP_DB
 
     %% ── 6. VERIFICATION ──
-    subgraph VERIFY["6. Verification Chains"]
-        V_CLI["xtractr_verify.py (CLI)"]
-        V_GUI["gui/case_manager.py (GUI)"]
+    subgraph VERIFY["6. Verification (CLI)"]
+        V_CLI["xtractr_verify.py verify &lt;dir&gt; | verify-bundle &lt;zip&gt;"]
     end
 
     ZIP_MAN -->|"1. Verify manifest.json.sig"| V_CLI
@@ -355,23 +354,20 @@ flowchart TD
     ZIP_EV -->|"3. Join case_dir/evidence/&lt;path&gt;<br/>Verify size + all 5 hashes"| V_CLI
     ZIP_SEAL -->|"4. Recompute evidence_root<br/>from baseline_files"| V_CLI
 
-    ZIP_MAN -->|"Validate bundle manifest"| V_GUI
-    ZIP_EV -->|"Stream & verify 5 hashes<br/>+ flag unlisted extra entries"| V_GUI
-    META -->|"Optional live re-hash<br/>of original source vs baseline_files"| V_GUI
 ```
 
 #### How Each Link Works
 
 | Link | Where It Lives | How It Connects |
 |---|---|---|
-| **Source → Case** | `main.py` ([L111-L119](main.py#L111-L119)), `gui/case_manager.py` ([L231-L265](gui/case_manager.py#L231-L265)) | Only stores `os.path.abspath(source)` in `case_metadata.source_path` and logs `EVIDENCE_ACQUIRED`. Files are **not** copied into the case directory. |
+| **Source → Case** | `main.py` ([L111-L119](main.py#L111-L119)) | Only stores `os.path.abspath(source)` in `case_metadata.source_path` and logs `EVIDENCE_ACQUIRED`. Files are **not** copied into the case directory. |
 | **Case → VFS** | `core/ingest.py` ([L12-L37](core/ingest.py#L12-L37)) | `get_vfs()` dispatches `source_path` to `DirectoryVFS`, `ArchiveVFS`, or `TskVFS` for read-only traversal. |
 | **VFS → DB Baseline** | `core/baseline.py` ([L10-L52](core/baseline.py#L10-L52)), `core/database.py` ([L36-L43](core/database.py#L36-L43)) | Hashes every file via VFS (`sha256`, `size`, `mtime`) and records it in `baseline_files`. |
 | **Baseline → Seal** | `core/export.py` ([L61-L65](core/export.py#L61-L65), [L135](core/export.py#L135)) | Computes `evidence_root` (Merkle root of sorted `baseline_files` rows) and signs it inside `seal.json`. |
 | **VFS → `evidence_manifest.json` & `README_EVIDENCE.md`** | `core/export.py` ([L275-L355](core/export.py#L275-L355)) | Re-walks VFS, enforces exact path/size/SHA-256 match against `baseline_files` (TOCTOU guard), writes 5 hashes per file (`sha256`, `sha512`, `sha384`, `sha1`, `md5`). |
 | **VFS → ZIP `evidence/`** | `core/export.py` ([L357-L398](core/export.py#L357-L398)) | Validates each path is a safe relative POSIX path (blocks `..`, absolute paths, drive letters, duplicates), then streams files into `evidence/<path>` inside the ZIP while re-verifying size and all 5 hashes. |
 | **ZIP `evidence/` → `manifest.json`** | `core/export.py` ([L220-L246](core/export.py#L220-L246)) | `manifest.json` does **not** list individual `evidence/*` files directly. Instead, it hashes `evidence_manifest.json`, sets `evidence_payload_included`, and records `evidence_file_count`. Signing `manifest.json` transitively authenticates the entire `evidence/` payload. |
-| **Verification → `evidence/`** | `xtractr_verify.py` ([L1243-L1283](xtractr_verify.py#L1243-L1283)), `gui/case_manager.py` ([L817-L845](gui/case_manager.py#L817-L845)) | Both verify `manifest.json.sig` → `evidence_manifest.json` → every `evidence/<path>` file (size + 5 hashes). The GUI also rejects any unlisted extra entries in the ZIP. |
+| **Verification → `evidence/`** | `xtractr_verify.py` ([L1243-L1283](xtractr_verify.py#L1243-L1283)) | Verifies `manifest.json.sig` → `evidence_manifest.json` → every `evidence/<path>` file (size + 5 hashes). |
 
 > **Note:** In `core/export.py`, line 43 stores the return value of `_build_evidence_hash_report()` in `evidence_report`, while lines 224 and 245 reference `evidence_manifest` (which is undefined in `create_bundle()`). That causes a `NameError` at export time unless renamed to `evidence_report`.
 
@@ -379,7 +375,7 @@ flowchart TD
 
 ### 2. Complete File & Signature Integrity Graph
 
-**Sources:** `core/export.py` (`create_bundle`), `xtractr_verify.py` (`verify_merkle_seal`, `main`), `gui/case_manager.py`
+**Sources:** `core/export.py` (`create_bundle`), `xtractr_verify.py` (`verify_merkle_seal`, `main`)
 
 ```mermaid
 flowchart TD
@@ -469,22 +465,22 @@ flowchart TD
 
 | File | Signature / Hash Link | Encoding / Algorithm | Verified By |
 |---|---|---|---|
-| `investigator.pub` | Out-of-band fingerprint pin (`--expect-fingerprint`) | PEM Ed25519 public key | `xtractr_verify.py` & GUI (must match `seal.investigator_fingerprint`) |
+| `investigator.pub` | Out-of-band fingerprint pin (`--expect-fingerprint`) | PEM Ed25519 public key | `xtractr_verify.py` (must match `seal.investigator_fingerprint`) |
 | `investigator.crt` | Optional X.509 cert (contains public key) | PEM | `xtractr_verify.py` (auto-detected if `.pub` missing) |
-| `manifest.json` | Signed by `manifest.json.sig` | Canonical JSON | `xtractr_verify.py` & GUI |
-| `manifest.json.sig` | Detached signature over `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & GUI |
+| `manifest.json` | Signed by `manifest.json.sig` | Canonical JSON | `xtractr_verify.py` |
+| `manifest.json.sig` | Detached signature over `manifest.json` | Hex Ed25519 | `xtractr_verify.py` |
 | `report.html` | `report.html.sig` **+** `manifest.json` | SHA-256 + Hex Ed25519 | `xtractr_verify.py` (`SIGNED_ARTIFACTS`) & `manifest.json` |
 | `report.html.sig` | Detached signature over `report.html` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
 | `correlation.json` | `correlation.json.sig` **+** `manifest.json` | SHA-256 + Hex Ed25519 | `xtractr_verify.py` (`SIGNED_ARTIFACTS`) & `manifest.json` |
 | `correlation.json.sig` | Detached signature over `correlation.json` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `case.db` | `case.db.sig` **+** `manifest.json` **+** `PRAGMA integrity_check` **+** 3 Merkle roots in `seal.json` | SHA-256 + Hex Ed25519 + Merkle | `xtractr_verify.py` & GUI |
+| `case.db` | `case.db.sig` **+** `manifest.json` **+** `PRAGMA integrity_check` **+** 3 Merkle roots in `seal.json` | SHA-256 + Hex Ed25519 + Merkle | `xtractr_verify.py` |
 | `case.db.sig` | Detached signature over `case.db` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `seal.json` | **Double-signed:** embedded `"signature"` field **+** `seal.json.sig` **+** `manifest.json` | Base64 Ed25519 (embedded) + Hex Ed25519 (`.sig`) | `xtractr_verify.py` & GUI |
+| `seal.json` | **Double-signed:** embedded `"signature"` field **+** `seal.json.sig` **+** `manifest.json` | Base64 Ed25519 (embedded) + Hex Ed25519 (`.sig`) | `xtractr_verify.py` |
 | `seal.json.sig` | Detached signature over `seal.json` **+** `manifest.json` | Hex Ed25519 | `xtractr_verify.py` & `manifest.json` |
-| `<case>_custody_ledger.jsonl` | `manifest.json` **+** field-by-field match with `case.db: custody_events` | SHA-256 + chained hashes | `xtractr_verify.py` (`verify_jsonl_ledger`) & GUI |
+| `<case>_custody_ledger.jsonl` | `manifest.json` **+** field-by-field match with `case.db: custody_events` | SHA-256 + chained hashes | `xtractr_verify.py` (`verify_jsonl_ledger`) |
 | `<case>_custody_ledger.jsonl.sig` | Created & hashed in `manifest.json` | Hex Ed25519 | Hashed via `manifest.json` (omitted from `SIGNED_ARTIFACTS` loop in `xtractr_verify.py`) |
-| `evidence_manifest.json` | `manifest.json` | SHA-256 (file itself) | `xtractr_verify.py` & GUI |
-| `evidence/<relative_path>` | Verified against `evidence_manifest.json` (size + all 5 hashes) | SHA-256, SHA-512, SHA-384, SHA-1, MD5 | `xtractr_verify.py` & GUI |
+| `evidence_manifest.json` | `manifest.json` | SHA-256 (file itself) | `xtractr_verify.py` |
+| `evidence/<relative_path>` | Verified against `evidence_manifest.json` (size + all 5 hashes) | SHA-256, SHA-512, SHA-384, SHA-1, MD5 | `xtractr_verify.py` |
 | `README_EVIDENCE.md` | `manifest.json` | SHA-256 | `manifest.json` check |
 | `timeline.json`, `timeline.csv` | `manifest.json` | SHA-256 | `manifest.json` check |
 | `seal_tsa.tsr` | `manifest.json` (optional RFC 3161 token bound to canonical `seal.json`) | DER | Presence/size warning only (no full RFC 3161 validation yet) |
@@ -493,7 +489,7 @@ flowchart TD
 
 ### 3. Step-by-Step Verification Flowchart
 
-**Sources:** `xtractr_verify.py`, `gui/case_manager.py`
+**Sources:** `xtractr_verify.py`
 
 ```mermaid
 flowchart TD
@@ -603,10 +599,9 @@ flowchart TD
 | `13` | `EXIT_VERSION_DRIFT` | `build_hash` does not match `SHA256(parser_version_manifest)`. |
 | `14` | `EXIT_JSONL_MISMATCH` | `*_custody_ledger.jsonl` differs from `case.db: custody_events`. |
 
-#### Difference Between CLI Modes & GUI
+#### CLI Verification Modes
 - **`verify <case_dir>`**: Checks the extracted case directory on disk (reads `evidence/<path>` directly from disk).
 - **`verify-bundle <file.zip>`**: Does **not** extract the whole archive into a case folder; copies only `case.db`, `seal.json`, public key, and optional custody ledger to a temp directory, and streams/hashes all other ZIP members in place (with a 64 GiB uncompressed cap).
-- **GUI (`gui/case_manager.py`)**: Runs the same checks without exiting early, collects exact failing locations/diffs into a structured JSON report, adds an **unlisted extra ZIP entry** check, and can optionally **re-hash the original external `source_path`** directly against `baseline_files`.
 
 ---
 
@@ -707,7 +702,7 @@ flowchart LR
 
 ### 6. TOCTOU & Tamper Detection Attack-Path Graph
 
-**Sources:** `core/baseline.py`, `core/plugin_engine.py`, `core/export.py`, `xtractr_verify.py`, `gui/case_manager.py`
+**Sources:** `core/baseline.py`, `core/plugin_engine.py`, `core/export.py`, `xtractr_verify.py`
 
 ```mermaid
 flowchart TD
@@ -728,7 +723,7 @@ flowchart TD
     G2["Caught by Child Process Hash Check<br/>_run_plugin_isolated() -> status='TAMPERED'"]
     G3["Caught by 5-Hash Payload Check<br/>evidence_manifest.json -> Exit 10"]
     G4["Caught by PurePosixPath / Segment Check<br/>export.py &amp; xtractr_verify.py -> Exit 10"]
-    G5["Caught by GUI Bundle Verifier<br/>(bundle_names - expected_entries)"]
+    G5["Caught by verify-bundle Extra-Entry Check<br/>(manifest + expected evidence set)"]
     G6["Caught by manifest.json + Detached .sig<br/>+ Merkle Roots -> Exit 10 / 11"]
     G7["Caught by Hash Chain + JSONL Cross-Check<br/>+ log_root -> Exit 10 / 14"]
     G8["Caught by Out-of-Band Fingerprint Pin<br/>--expect-fingerprint -> Exit 11"]
@@ -829,18 +824,18 @@ flowchart LR
 
 ### 9. End-to-End Case Lifecycle State Machine
 
-**Sources:** `main.py`, `gui/case_manager.py`, `gui/app.py`
+**Sources:** `main.py`
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Initialized: init (CLI) / init_case() (GUI)
-    Initialized --> EvidenceLinked: ingest / ingest_evidence()
-    EvidenceLinked --> Baselined: scan / run_scan()
+    [*] --> Initialized: init
+    Initialized --> EvidenceLinked: ingest
+    EvidenceLinked --> Baselined: scan
     Baselined --> Parsed: run-plugins (isolated child procs)
     Parsed --> Processed: process (Timeline + Correlation)
     Processed --> Reported: report (HTML Report)
     Reported --> Exported: export / create_bundle()
-    Exported --> Verified: xtractr_verify.py / GUI verify
+    Exported --> Verified: xtractr_verify.py
     Exported --> Rollback: Exception during export (cleans temp sigs/zip)
     Rollback --> Reported: Re-try export safely
 
