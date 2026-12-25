@@ -4,6 +4,8 @@
 
 <h1 align="center">XtractR</h1>
 
+See [`docs/PLATFORM_MATURITY_PLAN.md`](docs/PLATFORM_MATURITY_PLAN.md) for the maturity roadmap that grows orchestration, tool integrations, supervised AI and validation around the existing evidence-preserving pipeline without replacing XtractR's Android-first core.
+
 > **Project identity:** XtractR remains an Android-first, evidence-preserving extraction pipeline: source ingest/baseline → artifact parsing → timeline/report → signed, independently verifiable export. Broader platform plugins are optional extensions; they do not replace that original workflow. The original `orchestrator/` code is restored here (including UCO/custody/lifecycle reporting) for compatibility. Its legacy signing interface now requires a passphrase and stores encrypted private keys. Current production flows should continue using `core/` and `core.crypto.IdentityManager`.
 
 <p align="center">

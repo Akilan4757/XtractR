@@ -1104,6 +1104,9 @@ def main():
     verify_parser.add_argument("--strict", action="store_true", help="Strict mode: reject expired certificates")
     verify_parser.add_argument("--expect-fingerprint", help="Out-of-band trusted investigator key fingerprint (SHA-256)")
     verify_parser.add_argument("--allow-unpinned", action="store_true", help="Verify internal consistency while reporting signer as unauthenticated")
+    verify_parser.add_argument("--tsa-ca-file", default=os.environ.get("XTRACTR_TSA_CA_FILE"))
+    verify_parser.add_argument("--tsa-policy", default=os.environ.get("XTRACTR_TSA_POLICY", ""))
+    verify_parser.add_argument("--tsa-digest", default=os.environ.get("XTRACTR_TSA_DIGEST", "sha256"))
 
     # Legacy: xtractr_verify.py --case-dir <dir> --pub-key <path>
     parser.add_argument("--case-dir", help="Path to case directory (legacy)")
@@ -1112,6 +1115,9 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Strict mode: reject expired certificates")
     parser.add_argument("--expect-fingerprint", help="Out-of-band trusted investigator key fingerprint (SHA-256)")
     parser.add_argument("--allow-unpinned", action="store_true", help="Verify internal consistency while reporting signer as unauthenticated")
+    parser.add_argument("--tsa-ca-file", default=os.environ.get("XTRACTR_TSA_CA_FILE"))
+    parser.add_argument("--tsa-policy", default=os.environ.get("XTRACTR_TSA_POLICY", ""))
+    parser.add_argument("--tsa-digest", default=os.environ.get("XTRACTR_TSA_DIGEST", "sha256"))
 
     args = parser.parse_args()
 
@@ -1143,6 +1149,7 @@ def main():
         strict = args.strict
         expected_fingerprint = args.expect_fingerprint
         allow_unpinned = args.allow_unpinned
+        tsa_ca_file, tsa_policy, tsa_digest = args.tsa_ca_file, args.tsa_policy, args.tsa_digest
     elif args.case_dir and (args.pub_key or args.cert):
         case_dir = args.case_dir
         pub_key = args.pub_key
@@ -1150,6 +1157,7 @@ def main():
         strict = getattr(args, 'strict', False)
         expected_fingerprint = args.expect_fingerprint
         allow_unpinned = args.allow_unpinned
+        tsa_ca_file, tsa_policy, tsa_digest = args.tsa_ca_file, args.tsa_policy, args.tsa_digest
     else:
         parser.print_help()
         sys.exit(1)
@@ -1348,12 +1356,24 @@ def main():
             print_result(f"SEAL VERIFICATION FAILED: {reason}", "RED")
             sys.exit(exit_code)
 
-        # 7. TSA Token Presence Check
+        # 7. RFC 3161 verification uses the same request-bound service as ZIP and GUI.
         tsa_path = os.path.join(case_dir, "seal_tsa.tsr")
         if os.path.exists(tsa_path):
-            tsa_size = os.path.getsize(tsa_path)
-            
-            print_result(f"TSA Token Present: {tsa_size} bytes; signature, imprint, nonce, and trust chain are not validated", "YELLOW")
+            try:
+                with open(tsa_path, "rb") as stream:
+                    tsa_token = stream.read()
+                with open(os.path.join(case_dir, "seal_tsa.tsq"), "rb") as stream:
+                    tsa_query = stream.read()
+                with open(os.path.join(case_dir, "seal.json"), "rb") as stream:
+                    seal_bytes = stream.read()
+                tsa_ok, tsa_detail = verify_rfc3161_token(
+                    tsa_token, seal_bytes, tsa_ca_file, tsa_policy,
+                    tsa_query, tsa_digest)
+            except OSError as exc:
+                tsa_ok, tsa_detail = False, f"Timestamp verification input missing/unreadable: {exc}"
+            print_result(f"RFC 3161 timestamp: {tsa_detail}", "GREEN" if tsa_ok else "RED")
+            if not tsa_ok:
+                sys.exit(EXIT_SIGNATURE_INVALID)
         else:
             print_result("TSA Token: NOT PRESENT (local time only â€” degraded trust)", "YELLOW")
 

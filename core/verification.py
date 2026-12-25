@@ -89,9 +89,13 @@ def verify_rfc3161_token(token, stamped_data, ca_file, policy="", query=None,
         if policy:
             command += ["-policy", policy]
         try:
+            version_result = subprocess.run([executable, "version"], capture_output=True,
+                                            text=True, timeout=10, check=False)
+            version = (version_result.stdout or version_result.stderr).strip() or "OpenSSL version unknown"
             result = subprocess.run(command, capture_output=True, text=True,
                                     timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return False, f"OpenSSL verification could not complete: {exc}"
         detail = (result.stdout + " " + result.stderr).strip()
-        return result.returncode == 0, detail or ("RFC 3161 verification passed" if result.returncode == 0 else "OpenSSL verification failed")
+        detail = detail or ("RFC 3161 verification passed" if result.returncode == 0 else "OpenSSL verification failed")
+        return result.returncode == 0, f"{version}; policy={policy or 'any trusted policy'}; digest={digest_policy}; {detail}"

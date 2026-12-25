@@ -12,6 +12,15 @@ def test_tsa_requires_external_trust_bundle(tmp_path):
     assert "CA bundle is required" in message
 
 
+def test_unsupported_digest_policy_fails_closed(tmp_path):
+    ca = tmp_path / "ca.pem"
+    ca.write_text("not parsed because digest policy rejects first")
+    ok, message = verify_rfc3161_token(b"token", b"seal", str(ca), query=b"request",
+                                       digest_policy="sha1")
+    assert not ok
+    assert "Unsupported" in message
+
+
 def test_timestamp_request_contains_secure_nonce_integer():
     query = TSAClient()._build_timestamp_request(b"x" * 32, 0x801234)
     assert b"\x02\x04\x00\x80\x12\x34" in query
@@ -49,6 +58,7 @@ def test_tsa_verification_uses_ca_and_policy(monkeypatch, tmp_path):
     query = TSAClient()._build_timestamp_request(__import__("hashlib").sha256(data).digest(), 1234)
     ok, detail = verify_rfc3161_token(b"token", data, str(ca), "1.2.3.4", query=query)
     assert ok and "Verification: OK" in detail
-    assert "-CAfile" in calls[0][0] and str(ca) in calls[0][0]
-    assert calls[0][0][-2:] == ["-policy", "1.2.3.4"]
-    assert "-queryfile" in calls[0][0] and "-data" not in calls[0][0]
+    verify_cmd = next(command for command, _ in calls if "ts" in command)
+    assert "-CAfile" in verify_cmd and str(ca) in verify_cmd
+    assert verify_cmd[-2:] == ["-policy", "1.2.3.4"]
+    assert "-queryfile" in verify_cmd and "-data" not in verify_cmd
