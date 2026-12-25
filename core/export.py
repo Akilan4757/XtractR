@@ -12,6 +12,7 @@ from .integrity import (
     compute_system_root, canonical_json
 )
 from .time_provider import TimeProvider
+from .coverage import build_coverage
 from .tsa import TSAClient
 
 logger = logging.getLogger("xtractr.export")
@@ -190,7 +191,12 @@ class ExportManager:
             self._sign_file(ledger_basename)
 
             # â”€â”€ STEP 6: Build manifest and ZIP â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            coverage = build_coverage(self.db, evidence_report["files"])
+            with open(os.path.join(self.case_dir, "coverage.json"), "wb") as f:
+                f.write(canonical_json(coverage))
+
             files_to_pack = [
+                "coverage.json",
                 "case.db", "case.db.sig",
                 "seal.json", "seal.json.sig",
                 "report.html", "report.html.sig",
@@ -262,6 +268,7 @@ class ExportManager:
                 except Exception:
                     pass
             cleanup_names = [
+                "coverage.json",
                 "seal.json", "seal.json.sig",
                 "case.db.sig", "report.html.sig",
                 "correlation.json.sig", "investigator.pub",

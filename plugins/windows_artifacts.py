@@ -17,6 +17,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List
 
+from core.timeparse import iso_to_ms
 from core.plugin_interface import Artifact, BasePlugin
 from core.registry_reader import filetime_to_iso, query_hive_keys
 from core.vfs.base import BaseVFS
@@ -83,7 +84,7 @@ class WindowsArtifactsPlugin(BasePlugin):
                     artifact_id=self.derive_artifact_id("winevt", vfs_path, idx, event_id, time_created),
                     artifact_type="WINDOWS_EVENT",
                     source_path=vfs_path,
-                    timestamp_utc=0,
+                    timestamp_utc=iso_to_ms(time_created),
                     parser_name=self.NAME,
                     parser_version=self.VERSION,
                     actor=computer or "WINDOWS_HOST",
@@ -134,7 +135,8 @@ class WindowsArtifactsPlugin(BasePlugin):
                                 artifact_id=self.derive_artifact_id("evtxrec", vfs_path, rec_id, hit),
                                 artifact_type="WINDOWS_EVENT_RECOVERED",
                                 source_path=vfs_path,
-                                timestamp_utc=0,
+                                # FILETIME is defined as UTC
+                                timestamp_utc=iso_to_ms(filetime_to_iso(ts_ft), assume_utc=True),
                                 parser_name=self.NAME,
                                 parser_version=self.VERSION,
                                 actor="WINDOWS_HOST",
@@ -186,7 +188,7 @@ class WindowsArtifactsPlugin(BasePlugin):
                             artifact_id=self.derive_artifact_id("haya", vfs_path, idx, str(rec.get("RuleTitle", ""))),
                             artifact_type="WINDOWS_EVENT",
                             source_path=vfs_path,
-                            timestamp_utc=0,
+                            timestamp_utc=iso_to_ms(rec.get("Timestamp")),
                             parser_name=self.NAME,
                             parser_version=self.VERSION,
                             actor=str(rec.get("Computer") or "WINDOWS_HOST"),

@@ -1,3 +1,4 @@
+import os
 import zipfile
 import tarfile
 from typing import List, BinaryIO, Generator, Tuple

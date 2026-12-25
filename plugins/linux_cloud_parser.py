@@ -14,6 +14,7 @@ import os
 import re
 from typing import Any, Dict, List, Tuple
 
+from core.timeparse import iso_to_ms
 from core.plugin_interface import Artifact, BasePlugin
 from core.vfs.base import BaseVFS
 
@@ -55,8 +56,12 @@ class LinuxCloudParser(BasePlugin):
         out: List[Artifact] = []
         low = fname.lower()
         if "bash_history" in low:
+            stamp = 0
             for idx, line in enumerate(text.splitlines()[:1000], start=1):
                 cmd = line.strip()
+                if re.fullmatch(r"#\d{9,10}", cmd):
+                    stamp = int(cmd[1:]) * 1000
+                    continue
                 if not cmd:
                     continue
                 out.append(
@@ -64,7 +69,7 @@ class LinuxCloudParser(BasePlugin):
                         artifact_id=self.derive_artifact_id("bash", vfs_path, idx, cmd),
                         artifact_type="LINUX_SHELL_CMD",
                         source_path=vfs_path,
-                        timestamp_utc=0,
+                        timestamp_utc=stamp,
                         parser_name=self.NAME,
                         parser_version=self.VERSION,
                         actor="LINUX_USER",
@@ -75,6 +80,11 @@ class LinuxCloudParser(BasePlugin):
             return out
 
         for idx, line in enumerate(text.splitlines()[:5000], start=1):
+            # Only zone-qualified ISO stamps are converted. Classic syslog has
+            # no year or zone, so the raw text is kept and the time stays unknown.
+            raw_time = line.split(" ", 1)[0]
+            line_ms = iso_to_ms(raw_time)
+            time_info = {} if line_ms else {"time_status": "unknown", "raw_time": line[:25]}
             fail_m = _SSH_FAIL_RE.search(line)
             if fail_m:
                 out.append(
@@ -82,11 +92,11 @@ class LinuxCloudParser(BasePlugin):
                         artifact_id=self.derive_artifact_id("sshfail", vfs_path, idx),
                         artifact_type="LINUX_AUTH_ALERT",
                         source_path=vfs_path,
-                        timestamp_utc=0,
+                        timestamp_utc=line_ms,
                         parser_name=self.NAME,
                         parser_version=self.VERSION,
                         actor=fail_m.group(2),
-                        details={"event": "ssh_failed_login", "user": fail_m.group(1), "src_ip": fail_m.group(2)},
+                        details={"event": "ssh_failed_login", "user": fail_m.group(1), "src_ip": fail_m.group(2), **time_info},
                         reference_hash=ref_hash,
                     )
                 )
@@ -98,11 +108,11 @@ class LinuxCloudParser(BasePlugin):
                         artifact_id=self.derive_artifact_id("sudo", vfs_path, idx),
                         artifact_type="LINUX_AUTH_ALERT",
                         source_path=vfs_path,
-                        timestamp_utc=0,
+                        timestamp_utc=line_ms,
                         parser_name=self.NAME,
                         parser_version=self.VERSION,
                         actor=sudo_m.group(1),
-                        details={"event": "sudo_exec", "command": sudo_m.group(2).strip()},
+                        details={"event": "sudo_exec", "command": sudo_m.group(2).strip(), **time_info},
                         reference_hash=ref_hash,
                     )
                 )
@@ -157,7 +167,9 @@ class LinuxCloudParser(BasePlugin):
                             artifact_id=self.derive_artifact_id("cloud", vfs_path, idx, mr["rule_id"]),
                             artifact_type="CLOUD_AUDIT_ALERT",
                             source_path=vfs_path,
-                            timestamp_utc=0,
+                            # M365 CreationTime is documented as UTC without a suffix
+                            timestamp_utc=(iso_to_ms(rec.get("CreationTime"), assume_utc=True)
+                                           or iso_to_ms(rec.get("timestamp"))),
                             parser_name=self.NAME,
                             parser_version=self.VERSION,
                             actor=actor,

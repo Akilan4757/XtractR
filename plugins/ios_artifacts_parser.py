@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sqlite3
 from typing import Any, Dict, List
 
@@ -142,12 +143,39 @@ class iOSArtifactsParser(BasePlugin):
                 )
         return out
 
-    def parse(self, vfs: BaseVFS, context: Dict[str, Any]) -> List[Artifact]:
-        artifacts: List[Artifact] = []
+    def _candidates(self, vfs: BaseVFS):
+        """(logical name, evidence path), resolving hashed iTunes backup files."""
+        found = {}
+        manifests = []
         for root, _, files in vfs.walk(""):
             for fname in files:
                 low = fname.lower()
-                path = os.path.join(root, fname)
+                if low in _IOS_DB_NAMES:
+                    path = os.path.join(root, fname)
+                    found[path] = low
+                    if low == "manifest.db":
+                        manifests.append((root, path))
+        for root, manifest in manifests:
+            try:
+                with self.open_evidence_db(vfs, manifest, required_tables=["Files"]) as conn:
+                    rows = conn.execute("SELECT fileID, relativePath FROM Files").fetchall()
+            except Exception as exc:
+                self.errors.append(f"iOS manifest unreadable on {manifest}: {exc}")
+                continue
+            for row in rows:
+                file_id = str(row["fileID"] or "")
+                low = str(row["relativePath"] or "").rsplit("/", 1)[-1].lower()
+                # fileID is evidence-controlled: accept only a plain SHA-1
+                if low not in _IOS_DB_NAMES or not re.fullmatch(r"[0-9a-fA-F]{40}", file_id):
+                    continue
+                path = os.path.join(root, file_id[:2], file_id)
+                if vfs.is_file(path):
+                    found[path] = low
+        return [(low, path) for path, low in sorted(found.items())]
+
+    def parse(self, vfs: BaseVFS, context: Dict[str, Any]) -> List[Artifact]:
+        artifacts: List[Artifact] = []
+        for low, path in self._candidates(vfs):
                 try:
                     if low == "sms.db":
                         artifacts.extend(self._parse_sms(vfs, path))
@@ -157,8 +185,8 @@ class iOSArtifactsParser(BasePlugin):
                         artifacts.extend(self._parse_contacts(vfs, path))
                     elif low == "manifest.db":
                         artifacts.extend(self._parse_manifest(vfs, path))
-                except sqlite3.OperationalError:
-                    continue
+                except sqlite3.OperationalError as exc:
+                    self.errors.append(f"iOS parse failed on {path}: {exc}")
                 except Exception as exc:
                     self.errors.append(f"iOS parse failed on {path}: {exc}")
         return artifacts
