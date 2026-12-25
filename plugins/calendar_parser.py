@@ -17,9 +17,14 @@ logger = logging.getLogger("xtractr.plugin.calendar")
 
 
 class CalendarParser(BasePlugin):
+    ID = "calendar"
     NAME = "Android Calendar Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts events from Android calendar.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "system"
+    TAGS = ["sqlite", "events"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for root, _, files in vfs.walk(""):

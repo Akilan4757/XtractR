@@ -219,7 +219,7 @@ class ExportManager:
                 "case_id": case_id,
                 "created_at": TimeProvider.now_ms(),
                 "evidence_payload_included": bool(include_evidence),
-                "evidence_file_count": len(evidence_manifest["files"]),
+                "evidence_file_count": len(evidence_report["files"]),
                 "files": {}
             }
 
@@ -245,7 +245,7 @@ class ExportManager:
                     if os.path.exists(fpath):
                         zf.write(fpath, arcname=fname)
                 if include_evidence:
-                    self._write_evidence_payload(zf, evidence_manifest, progress_cb)
+                    self._write_evidence_payload(zf, evidence_report, progress_cb)
 
             logger.info(f"Bundle created: {bundle_path} ({len(log_hashes)} log events sealed)")
             return bundle_path

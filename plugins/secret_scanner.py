@@ -27,9 +27,14 @@ _MAX_HITS_PER_FILE = 50
 
 
 class SecretScannerPlugin(BasePlugin):
+    ID = "secrets"
     NAME = "Secret Scanner"
     VERSION = "1.0.0"
     DESCRIPTION = "Detects exposed API keys, tokens, and private keys (masked output)"
+    PLATFORMS = ["cloud", "windows", "linux", "mobile", "cross-platform"]
+    CATEGORY = "security"
+    TAGS = ["credentials", "tokens", "masked"]
+    COST = "medium"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for root, _, files in vfs.walk(""):

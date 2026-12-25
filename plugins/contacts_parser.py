@@ -13,9 +13,14 @@ logger = logging.getLogger("xtractr.plugin.contacts")
 
 
 class ContactsParser(BasePlugin):
+    ID = "contacts"
     NAME = "Contacts Parser"
     VERSION = "1.1.0"
     DESCRIPTION = "Extracts Contacts from Android contacts2.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "contacts"
+    TAGS = ["sqlite", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

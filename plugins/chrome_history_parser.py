@@ -28,9 +28,14 @@ def webkit_to_unix_ms(ts_webkit: int) -> int:
 
 
 class ChromeHistoryParser(BasePlugin):
+    ID = "chrome"
     NAME = "Chrome History Parser"
     VERSION = "1.1.0"
     DESCRIPTION = "Extracts Web History, Downloads, and Bookmarks from Chrome/WebView DB"
+    PLATFORMS = ["mobile", "android", "windows", "linux", "cross-platform"]
+    CATEGORY = "browser"
+    TAGS = ["sqlite", "chromium", "history"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

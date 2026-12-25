@@ -86,13 +86,20 @@ def sealed_case():
     with open(os.path.join(case_dir, "report.html"), "w") as f:
         f.write("<html><body>Test Report</body></html>")
 
-    # Export (creates seal.json with full Merkle binding)
+    # Export (creates seal.json + ZIP bundle with full Merkle binding)
     exporter = ExportManager(db, identity, case_dir)
-    exporter.create_bundle()
+    bundle_path = exporter.create_bundle()
 
     db.close()
 
-    yield case_dir, identity.public_key_path
+    # Extract bundle so verification tests run against the real portable bundle
+    import zipfile
+    bundle_dir = os.path.join(tmpdir, "bundle")
+    os.makedirs(bundle_dir, exist_ok=True)
+    with zipfile.ZipFile(bundle_path, "r") as zf:
+        zf.extractall(bundle_dir)
+
+    yield bundle_dir, identity.public_key_path
 
     shutil.rmtree(tmpdir, ignore_errors=True)
 

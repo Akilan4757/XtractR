@@ -28,9 +28,14 @@ _MAX_HITS_PER_FILE = 300
 
 
 class BulkIOCCarverPlugin(BasePlugin):
+    ID = "bulk-carve"
     NAME = "Bulk IOC Carver"
     VERSION = "1.0.0"
     DESCRIPTION = "Carves URLs, emails, and IPv4 indicators from raw binary artifacts"
+    PLATFORMS = ["cross-platform"]
+    CATEGORY = "carving"
+    TAGS = ["ioc", "binary", "raw"]
+    COST = "heavy"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):

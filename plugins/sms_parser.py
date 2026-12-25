@@ -13,9 +13,14 @@ logger = logging.getLogger("xtractr.plugin.sms")
 
 
 class SMSParser(BasePlugin):
+    ID = "sms"
     NAME = "SMS Parser"
     VERSION = "1.1.0"
     DESCRIPTION = "Extracts SMS/MMS from Android mmssms.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "messaging"
+    TAGS = ["sqlite", "sms", "mms", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

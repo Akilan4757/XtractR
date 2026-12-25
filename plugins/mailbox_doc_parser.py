@@ -29,9 +29,14 @@ _PDF_META_RE = re.compile(rb"/(Author|Creator|Producer|Title)\s*\(([^)]{1,120})\
 
 
 class MailboxDocParser(BasePlugin):
+    ID = "mailbox-doc"
     NAME = "Mailbox & Document Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Parses EML/MBOX headers, OOXML metadata/macros, PDF metadata, and detects PST/OST"
+    PLATFORMS = ["windows", "linux", "cloud", "cross-platform"]
+    CATEGORY = "documents"
+    TAGS = ["eml", "pst", "ooxml", "macros", "pdf"]
+    COST = "medium"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):

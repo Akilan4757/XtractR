@@ -16,9 +16,14 @@ IG_DB_NAMES = {"direct.db", "direct_messages.db"}
 
 
 class InstagramParser(BasePlugin):
+    ID = "instagram"
     NAME = "Instagram Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts Instagram DMs and user metadata"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "messaging"
+    TAGS = ["sqlite", "social", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

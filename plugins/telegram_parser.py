@@ -15,9 +15,14 @@ TELEGRAM_DB_NAMES = {"cache4.db", "cache2.db"}
 
 
 class TelegramParser(BasePlugin):
+    ID = "telegram"
     NAME = "Telegram Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts Telegram messages and user info from cache4.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "messaging"
+    TAGS = ["sqlite", "social", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

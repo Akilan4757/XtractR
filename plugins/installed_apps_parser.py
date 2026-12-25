@@ -14,9 +14,14 @@ logger = logging.getLogger("xtractr.plugin.installed_apps")
 
 
 class InstalledAppsParser(BasePlugin):
+    ID = "apps"
     NAME = "Installed Apps Parser"
     VERSION = "1.1.0"
     DESCRIPTION = "Parses packages.xml / packages.list for installed application inventory"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "system"
+    TAGS = ["xml", "packages", "inventory"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

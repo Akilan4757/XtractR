@@ -17,9 +17,14 @@ EMAIL_DB_NAMES = {"EmailProvider.db", "mailbox.db", "EmailProviderBody.db"}
 
 
 class EmailParser(BasePlugin):
+    ID = "email"
     NAME = "Email Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts emails from Android Gmail/Email cache and .eml files"
+    PLATFORMS = ["mobile", "android", "cross-platform"]
+    CATEGORY = "email"
+    TAGS = ["eml", "sqlite", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

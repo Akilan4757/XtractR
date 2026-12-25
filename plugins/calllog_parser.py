@@ -23,9 +23,14 @@ CALL_TYPE_MAP = {
 
 
 class CallLogParser(BasePlugin):
+    ID = "calls"
     NAME = "Call Log Parser"
     VERSION = "1.1.0"
     DESCRIPTION = "Extracts Call Logs from Android contacts2.db/calllog.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "calls"
+    TAGS = ["sqlite", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

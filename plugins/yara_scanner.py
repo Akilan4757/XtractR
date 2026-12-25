@@ -25,9 +25,14 @@ _TARGET_EXTENSIONS = (".apk", ".dex", ".so", ".elf", ".exe", ".dll", ".sh", ".py
 
 
 class YaraScannerPlugin(BasePlugin):
+    ID = "yara"
     NAME = "YARA Scanner"
     VERSION = "1.0.0"
     DESCRIPTION = "Scans executable/suspicious evidence files against YARA rules"
+    PLATFORMS = ["windows", "linux", "mobile", "cross-platform"]
+    CATEGORY = "security"
+    TAGS = ["malware", "signatures", "optional-binary"]
+    COST = "heavy"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         rules_path = os.environ.get("XTRACTR_YARA_RULES", "").strip()

@@ -83,9 +83,14 @@ def _inspect_candidate_bytes(raw_bytes: bytes) -> List[str]:
 
 
 class SQLiteCarverPlugin(BasePlugin):
+    ID = "sqlite-carve"
     NAME = "SQLite Carver"
     VERSION = "1.0.0"
     DESCRIPTION = "Carves embedded SQLite 3 databases from raw binary dumps"
+    PLATFORMS = ["mobile", "cross-platform"]
+    CATEGORY = "carving"
+    TAGS = ["sqlite", "mmap", "binary", "raw"]
+    COST = "heavy"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for root, _, files in vfs.walk(""):

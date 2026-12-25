@@ -26,9 +26,14 @@ _TIMEOUT_SECONDS = 300
 
 
 class MVTAndroidScanner(BasePlugin):
+    ID = "mvt"
     NAME = "MVT Android Scanner"
     VERSION = "1.0.0"
     DESCRIPTION = "Optional MVT spyware IOC triage for Android backups/bugreports"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "security"
+    TAGS = ["spyware", "stix2", "optional-binary"]
+    COST = "heavy"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return shutil.which("mvt-android") is not None

@@ -23,9 +23,14 @@ _CHROMIUM_JSON_NAMES = frozenset({"bookmarks", "manifest.json"})
 
 
 class ChromiumDeepParser(BasePlugin):
+    ID = "chromium-deep"
     NAME = "Chromium Deep Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts Chromium cookies, autofill, logins metadata, bookmarks, and extensions"
+    PLATFORMS = ["windows", "linux", "mobile", "cross-platform"]
+    CATEGORY = "browser"
+    TAGS = ["sqlite", "cookies", "autofill", "bookmarks"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):

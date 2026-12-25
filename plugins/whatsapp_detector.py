@@ -4,9 +4,14 @@ from core.plugin_interface import BasePlugin, Artifact
 from core.vfs.base import BaseVFS
 
 class WhatsAppDetector(BasePlugin):
+    ID = "whatsapp-detect"
     NAME = "WhatsApp Detector"
     VERSION = "1.0.0"
     DESCRIPTION = "Detects WhatsApp databases (Encrypted)"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "messaging"
+    TAGS = ["encrypted", "detection"]
+    COST = "fast"
     
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

@@ -29,9 +29,14 @@ _MAX_IOCS_PER_FILE = 250
 
 
 class MemoryAnalyzerPlugin(BasePlugin):
+    ID = "memory"
     NAME = "Memory Analyzer"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts IOCs and headers from memory dumps (optional Volatility 3)"
+    PLATFORMS = ["windows", "linux", "memory"]
+    CATEGORY = "memory"
+    TAGS = ["ram", "volatility", "ioc", "optional-binary"]
+    COST = "heavy"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):

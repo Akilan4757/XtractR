@@ -8,9 +8,14 @@ from core.vfs.base import BaseVFS
 logger = logging.getLogger("xtractr.plugin.accounts")
 
 class AccountsParser(BasePlugin):
+    ID = "accounts"
     NAME = "Accounts Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts Account info from accounts.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "system"
+    TAGS = ["sqlite", "accounts"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

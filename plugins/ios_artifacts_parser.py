@@ -39,9 +39,14 @@ def _cocoa_to_unix_ms(val: Any) -> int:
 
 
 class iOSArtifactsParser(BasePlugin):
+    ID = "ios"
     NAME = "iOS Artifacts Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Parses iOS sms.db, CallHistory, AddressBook, and Manifest.db"
+    PLATFORMS = ["mobile", "ios"]
+    CATEGORY = "system"
+    TAGS = ["sqlite", "sms", "calls", "contacts", "backup"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):

@@ -33,9 +33,14 @@ _MAX_RECOVERED_RECORDS = 500
 
 
 class WindowsArtifactsPlugin(BasePlugin):
+    ID = "windows"
     NAME = "Windows Artifacts Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Triages EVTX logs, XML exports, and Registry hives (optional hayabusa/chainsaw)"
+    PLATFORMS = ["windows"]
+    CATEGORY = "logs"
+    TAGS = ["evtx", "registry", "recovery", "optional-binary"]
+    COST = "medium"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for root, _, files in vfs.walk(""):

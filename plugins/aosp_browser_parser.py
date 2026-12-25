@@ -17,9 +17,14 @@ logger = logging.getLogger("xtractr.plugin.aosp_browser")
 
 
 class AOSPBrowserParser(BasePlugin):
+    ID = "aosp-browser"
     NAME = "AOSP Browser Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts history and bookmarks from Android browser2.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "browser"
+    TAGS = ["sqlite", "history", "legacy"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for root, _, files in vfs.walk(""):

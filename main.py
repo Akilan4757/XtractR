@@ -7,7 +7,7 @@ from core.database import CaseDatabase
 from core.crypto import IdentityManager
 from core.ingest import get_vfs
 from core.baseline import create_baseline
-from core.plugin_engine import PluginEngine
+from core.plugin_engine import PluginEngine, PLUGIN_PROFILES, load_profile_file
 from core.timeline import TimelineEngine
 from core.correlation import CorrelationEngine
 from core.reporting import generate_report
@@ -46,9 +46,34 @@ def main():
     cmd_scan = subparsers.add_parser("scan", help="Create integrity baseline")
     cmd_scan.add_argument("--case-dir", required=True)
 
+    # list-plugins (Instant discovery — no case or passphrase needed)
+    cmd_lp = subparsers.add_parser("list-plugins", help="List available forensic plugins by platform/category/tag")
+    cmd_lp.add_argument("--platform", action="append", default=None, help="Filter by platform (e.g., mobile, windows, cloud)")
+    cmd_lp.add_argument("--category", action="append", default=None, help="Filter by category (e.g., messaging, browser)")
+    cmd_lp.add_argument("--tag", action="append", default=None, help="Filter by tag (e.g., sqlite, evtx, comms)")
+    cmd_lp.add_argument("--fast-only", action="store_true", help="Show only fast plugins")
+    cmd_lp.add_argument("--json", dest="as_json", action="store_true", help="Output as JSON")
+
+    # list-profiles (Curated extraction presets — no case or passphrase needed)
+    cmd_lprof = subparsers.add_parser("list-profiles", help="List built-in plugin execution profiles")
+    cmd_lprof.add_argument("--json", dest="as_json", action="store_true", help="Output as JSON")
+
     # plugins
-    cmd_plugins = subparsers.add_parser("run-plugins", help="Execute plugins")
+    cmd_plugins = subparsers.add_parser("run-plugins", help="Execute all or selected forensic plugins")
     cmd_plugins.add_argument("--case-dir", required=True)
+    cmd_plugins.add_argument("--platform", action="append", default=None, help="Platform filter (comma-separated or repeatable)")
+    cmd_plugins.add_argument("--category", action="append", default=None, help="Category filter (comma-separated or repeatable)")
+    cmd_plugins.add_argument("--tag", action="append", default=None, help="Tag filter (comma-separated or repeatable)")
+    cmd_plugins.add_argument("--plugin", "--only", dest="plugins", action="append", default=None, help="Run only specific plugin ID(s)/name(s), e.g. sms,chrome")
+    cmd_plugins.add_argument("--exclude", "--skip", dest="exclude", action="append", default=None, help="Exclude specific plugin ID(s)/name(s), e.g. yara,mvt")
+    cmd_plugins.add_argument("--exclude-category", dest="exclude_categories", action="append", default=None, help="Exclude plugin category(s)")
+    cmd_plugins.add_argument("--profile", default=None, help="Use a built-in profile (see list-profiles)")
+    cmd_plugins.add_argument("--profile-file", default=None, help="Path to a custom JSON profile file")
+    cmd_plugins.add_argument("--fast-only", action="store_true", help="Run only fast plugins")
+    cmd_plugins.add_argument("--auto", action="store_true", help="Auto-select only plugins matching files in the evidence")
+    cmd_plugins.add_argument("--dry-run", action="store_true", help="Show execution plan without running plugins")
+    cmd_plugins.add_argument("--interactive", action="store_true", help="Interactively choose platforms/plugins from a terminal menu")
+    cmd_plugins.add_argument("--non-strict", action="store_true", help="Warn instead of failing on unknown plugin names")
 
     # processing
     cmd_proc = subparsers.add_parser("process", help="Run Timeline & Correlation")
@@ -134,6 +159,44 @@ def main():
         print(_json.dumps(inspect_environment(), indent=2, sort_keys=True))
         return
 
+    if args.command == "list-plugins":
+        import json as _json
+        plugin_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugins")
+        engine = PluginEngine(plugin_dir, db=None)
+        rows = engine.list_plugins(
+            platforms=args.platform,
+            categories=args.category,
+            tags=args.tag,
+            fast_only=args.fast_only,
+        )
+        if args.as_json:
+            print(_json.dumps(rows, indent=2, sort_keys=True))
+        else:
+            if not rows:
+                print("No plugins match the selected filters.")
+            else:
+                print(f"{'ID':<17} {'PLATFORM(S)':<28} {'CATEGORY':<12} {'COST':<7} NAME")
+                print("-" * 92)
+                for r in rows:
+                    plats = ",".join(r["platforms"])
+                    if len(plats) > 26:
+                        plats = plats[:23] + "..."
+                    print(f"{r['id']:<17} {plats:<28} {r['category']:<12} {r['cost']:<7} {r['name']} (v{r['version']})")
+                print(f"\nTotal: {len(rows)} plugin(s). Tip: run 'python main.py run-plugins --case-dir <dir> --plugin sms,chrome'")
+        return
+
+    if args.command == "list-profiles":
+        import json as _json
+        if args.as_json:
+            print(_json.dumps(PLUGIN_PROFILES, indent=2, sort_keys=True))
+        else:
+            print(f"{'PROFILE':<18} DESCRIPTION")
+            print("-" * 86)
+            for pname in sorted(PLUGIN_PROFILES.keys()):
+                desc = PLUGIN_PROFILES[pname].get("description", "")
+                print(f"{pname:<18} {desc}")
+        return
+
     # Resolve passphrase safely
     import getpass
     passphrase = os.environ.get("XTRACTR_PASSPHRASE")
@@ -208,7 +271,80 @@ def main():
             
             plugin_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugins")
             engine = PluginEngine(plugin_dir, db)
-            engine.run_all(vfs)
+
+            profile_data = load_profile_file(args.profile_file) if args.profile_file else None
+            sel_platforms = args.platform
+            sel_plugins = args.plugins
+
+            if args.interactive:
+                tax = engine.get_available_taxonomy()
+                print("\n=== XtractR Interactive Plugin Selector ===")
+                print("Platforms:")
+                for idx, pl in enumerate(tax["platforms"], start=1):
+                    print(f"  [{idx}] {pl}")
+                print("  [0] Choose individual plugins instead")
+                print("  [Enter] Run all plugins")
+                choice = input("\nSelect platform number(s) comma-separated: ").strip()
+                if choice == "0":
+                    items = engine.list_plugins()
+                    print("\nAvailable Plugins:")
+                    for idx, item in enumerate(items, start=1):
+                        print(f"  [{idx:>2}] {item['id']:<16} {item['name']} ({','.join(item['platforms'])})")
+                    p_choice = input("\nSelect plugin number(s) or IDs comma-separated: ").strip()
+                    if p_choice:
+                        chosen = []
+                        for tok in p_choice.split(","):
+                            tok = tok.strip()
+                            if tok.isdigit() and 1 <= int(tok) <= len(items):
+                                chosen.append(items[int(tok) - 1]["id"])
+                            elif tok:
+                                chosen.append(tok)
+                        sel_plugins = chosen
+                elif choice:
+                    chosen_plats = []
+                    for tok in choice.split(","):
+                        tok = tok.strip()
+                        if tok.isdigit() and 1 <= int(tok) <= len(tax["platforms"]):
+                            chosen_plats.append(tax["platforms"][int(tok) - 1])
+                        elif tok:
+                            chosen_plats.append(tok)
+                    sel_platforms = chosen_plats
+
+            auto_ids = engine.recommend_plugins(vfs) if args.auto else None
+            plan = engine.resolve_plugins(
+                platforms=sel_platforms,
+                categories=args.category,
+                tags=args.tag,
+                include=sel_plugins,
+                exclude=args.exclude,
+                exclude_categories=args.exclude_categories,
+                profile=args.profile,
+                profile_data=profile_data,
+                fast_only=args.fast_only,
+                auto_ids=auto_ids,
+                strict=not args.non_strict,
+            )
+
+            if args.dry_run:
+                print(f"[DRY-RUN] {len(plan)} plugin(s) selected:")
+                for p in plan:
+                    print(f"  - [{p.ID:<15}] {p.NAME} ({','.join(p.PLATFORMS)} | {p.CATEGORY} | {p.COST})")
+                return
+
+            engine.run_filtered(
+                vfs,
+                platforms=sel_platforms,
+                categories=args.category,
+                tags=args.tag,
+                include=sel_plugins,
+                exclude=args.exclude,
+                exclude_categories=args.exclude_categories,
+                profile=args.profile,
+                profile_data=profile_data,
+                fast_only=args.fast_only,
+                auto_detect=args.auto,
+                strict=not args.non_strict,
+            )
 
         elif args.command == "process":
             # Timeline

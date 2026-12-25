@@ -157,9 +157,14 @@ def _iter_pcapng_packets(raw: bytes) -> List[Tuple[int, bytes]]:
 
 
 class PcapAnalyzerPlugin(BasePlugin):
+    ID = "pcap"
     NAME = "PCAP & NetFlow Analyzer"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts DNS queries and HTTP requests from PCAP/PCAPNG (optional nfdump)"
+    PLATFORMS = ["network", "cross-platform"]
+    CATEGORY = "network"
+    TAGS = ["pcap", "dns", "http", "netflow"]
+    COST = "medium"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):

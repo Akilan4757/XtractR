@@ -26,9 +26,14 @@ LOCATION_DB_NAMES = {
 
 
 class LocationParser(BasePlugin):
+    ID = "location"
     NAME = "Location Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts GPS/Cell/WiFi location data from Android caches and Google services"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "location"
+    TAGS = ["gps", "cell", "wifi", "sqlite"]
+    COST = "medium"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

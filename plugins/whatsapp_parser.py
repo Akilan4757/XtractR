@@ -17,9 +17,14 @@ WA_DB_NAMES = {"msgstore.db", "wa.db"}
 
 
 class WhatsAppParser(BasePlugin):
+    ID = "whatsapp"
     NAME = "WhatsApp Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts WhatsApp messages, group info, and media stubs from msgstore.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "messaging"
+    TAGS = ["sqlite", "social", "comms"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

@@ -59,9 +59,14 @@ _GPS_TAGS = {
 
 
 class MediaScanner(BasePlugin):
+    ID = "media"
     NAME = "Media Scanner"
     VERSION = "2.0.0"
     DESCRIPTION = "Scans for Images/Videos/Audio and extracts full EXIF metadata including GPS"
+    PLATFORMS = ["mobile", "android", "cross-platform"]
+    CATEGORY = "media"
+    TAGS = ["exif", "gps", "images", "video"]
+    COST = "heavy"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         return True

@@ -18,9 +18,14 @@ logger = logging.getLogger("xtractr.plugin.downloads")
 
 
 class DownloadsParser(BasePlugin):
+    ID = "downloads"
     NAME = "Android Downloads Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Extracts download history from Android downloads.db"
+    PLATFORMS = ["mobile", "android"]
+    CATEGORY = "browser"
+    TAGS = ["sqlite", "downloads"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for root, _, files in vfs.walk(""):

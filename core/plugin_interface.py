@@ -30,10 +30,15 @@ class BasePlugin(abc.ABC):
     """
     Abstract Base Class for XtractR Plugins.
     """
+    ID = ""
     NAME = "BasePlugin"
     VERSION = "0.0.0"
     DESCRIPTION = "Abstract Base"
     AUTHOR = "XtractR Core"
+    PLATFORMS: List[str] = ["cross-platform"]
+    CATEGORY = "general"
+    TAGS: List[str] = []
+    COST = "fast"  # "fast" | "medium" | "heavy"
     DEPENDENCIES = []
 
     def __init__(self):

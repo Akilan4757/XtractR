@@ -34,9 +34,14 @@ _CLOUD_RULES: Tuple[Tuple[str, Tuple[str, ...], str], ...] = (
 
 
 class LinuxCloudParser(BasePlugin):
+    ID = "linux-cloud"
     NAME = "Linux & Cloud Log Parser"
     VERSION = "1.0.0"
     DESCRIPTION = "Parses Linux auth/history logs and M365/GCP JSON audit trails with detection rules"
+    PLATFORMS = ["linux", "cloud"]
+    CATEGORY = "logs"
+    TAGS = ["m365", "gcp", "auth", "syslog", "audit"]
+    COST = "fast"
 
     def can_parse(self, vfs: BaseVFS) -> bool:
         for _, _, files in vfs.walk(""):
