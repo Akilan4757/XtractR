@@ -28,3 +28,10 @@ def test_loopback_remains_local_workstation_compatible(monkeypatch, tmp_path):
     monkeypatch.delenv("XTRACTR_GUI_TOKEN", raising=False)
     client = create_app(str(tmp_path)).test_client()
     assert client.get("/api/cases", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 200
+
+
+def test_loopback_reverse_proxy_can_require_auth(monkeypatch, tmp_path):
+    token = "proxy-token-with-more-than-32-random-characters"
+    monkeypatch.setenv("XTRACTR_GUI_TOKEN", token)
+    client = create_app(str(tmp_path), require_auth=True).test_client()
+    assert client.get("/api/cases", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 401

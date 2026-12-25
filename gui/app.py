@@ -23,7 +23,7 @@ except ValueError:
     MAX_VERIFY_UPLOAD_BYTES = 8 * 1024**3
 
 
-def create_app(cases_root: str = None) -> Flask:
+def create_app(cases_root: str = None, require_auth: bool = False) -> Flask:
     app = Flask(__name__,
                 template_folder=os.path.join(os.path.dirname(__file__), "templates"),
                 static_folder=os.path.join(os.path.dirname(__file__), "static"))
@@ -33,6 +33,7 @@ def create_app(cases_root: str = None) -> Flask:
     # avoids exposing case data and signing operations merely by changing --host.
     api_token = os.environ.get("XTRACTR_GUI_TOKEN", "")
     app.config["XTRACTR_GUI_TOKEN"] = api_token
+    app.config["XTRACTR_REQUIRE_AUTH"] = bool(require_auth)
 
     @app.before_request
     def require_remote_authentication():
@@ -42,7 +43,7 @@ def create_app(cases_root: str = None) -> Flask:
             is_loopback = remote.is_loopback
         except ValueError:
             is_loopback = False
-        if not is_loopback:
+        if app.config["XTRACTR_REQUIRE_AUTH"] or not is_loopback:
             if len(api_token) < 32:
                 abort(403, description="Remote GUI access is disabled: configure a random XTRACTR_GUI_TOKEN (32+ characters).")
             import hmac

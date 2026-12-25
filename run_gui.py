@@ -19,6 +19,10 @@ if __name__ == "__main__":
     parser.add_argument("--cases-root", default=None,
                         help="Root directory for cases (default: ~/XtractR-Cases)")
     parser.add_argument("--debug", action="store_true", help="Enable debug mode")
+    parser.add_argument("--require-auth", action="store_true",
+                        help="Require XTRACTR_GUI_TOKEN even behind a loopback TLS reverse proxy")
+    parser.add_argument("--certfile", default=None, help="TLS certificate PEM (required for direct remote bind)")
+    parser.add_argument("--keyfile", default=None, help="TLS private key PEM (required for direct remote bind)")
 
     args = parser.parse_args()
 
@@ -28,12 +32,14 @@ if __name__ == "__main__":
         remote_bind = not ip_address(args.host).is_loopback
     except ValueError:
         remote_bind = args.host not in ("localhost",)
-    if remote_bind and len(os.environ.get("XTRACTR_GUI_TOKEN", "")) < 32:
-        parser.error("non-loopback binds require XTRACTR_GUI_TOKEN (at least 32 random characters)")
+    if remote_bind and not (args.certfile and args.keyfile):
+        parser.error("non-loopback binds require --certfile and --keyfile; use a TLS reverse proxy otherwise")
+    if (remote_bind or args.require_auth) and len(os.environ.get("XTRACTR_GUI_TOKEN", "")) < 32:
+        parser.error("remote/proxy access requires XTRACTR_GUI_TOKEN (at least 32 random characters)")
     if args.debug and remote_bind:
         parser.error("--debug is forbidden on non-loopback binds")
 
-    app = create_app(cases_root=args.cases_root)
+    app = create_app(cases_root=args.cases_root, require_auth=args.require_auth or remote_bind)
 
     print(f"""
     ================================================
@@ -44,4 +50,5 @@ if __name__ == "__main__":
     ================================================
     """)
 
-    app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
+    ssl_context = (args.certfile, args.keyfile) if remote_bind else None
+    app.run(host=args.host, port=args.port, debug=args.debug, threaded=True, ssl_context=ssl_context)

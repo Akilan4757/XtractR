@@ -2,6 +2,8 @@ import subprocess
 
 from xtractr_verify import verify_rfc3161_token
 from core.tsa import TSAClient
+import hashlib
+from core.verification import _parse_ts_query
 
 
 def test_tsa_requires_external_trust_bundle(tmp_path):
@@ -15,6 +17,24 @@ def test_timestamp_request_contains_secure_nonce_integer():
     assert b"\x02\x04\x00\x80\x12\x34" in query
 
 
+def test_request_imprint_and_nonce_are_required_and_bound():
+    data = b"original seal bytes"
+    query = TSAClient()._build_timestamp_request(hashlib.sha256(data).digest(), 123456)
+    assert _parse_ts_query(query, data) == 123456
+    try:
+        _parse_ts_query(query, data + b"tamper")
+        assert False, "incorrect imprint accepted"
+    except ValueError as exc:
+        assert "imprint" in str(exc)
+    # Query without nonce is not eligible for verification.
+    no_nonce = TSAClient()._build_timestamp_request(hashlib.sha256(data).digest())
+    try:
+        _parse_ts_query(no_nonce, data)
+        assert False, "missing nonce accepted"
+    except ValueError as exc:
+        assert "nonce" in str(exc)
+
+
 def test_tsa_verification_uses_ca_and_policy(monkeypatch, tmp_path):
     ca = tmp_path / "roots.pem"
     ca.write_text("test trust anchor")
@@ -25,7 +45,10 @@ def test_tsa_verification_uses_ca_and_policy(monkeypatch, tmp_path):
         return subprocess.CompletedProcess(command, 0, "Verification: OK", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    ok, detail = verify_rfc3161_token(b"token", b"seal", str(ca), "1.2.3.4", query=b"query")
+    data = b"seal"
+    query = TSAClient()._build_timestamp_request(__import__("hashlib").sha256(data).digest(), 1234)
+    ok, detail = verify_rfc3161_token(b"token", data, str(ca), "1.2.3.4", query=query)
     assert ok and "Verification: OK" in detail
     assert "-CAfile" in calls[0][0] and str(ca) in calls[0][0]
     assert calls[0][0][-2:] == ["-policy", "1.2.3.4"]
+    assert "-queryfile" in calls[0][0] and "-data" not in calls[0][0]

@@ -879,11 +879,31 @@ class CaseManager:
             elif check_evidence:
                 add_step("evidence", "Evidence source vs. sealed baseline", "warning", "No source path is recorded; original evidence cannot be re-hashed.", "case_metadata.source_path")
 
-            # Token presence is only informational until RFC 3161 parsing and trust validation are implemented.
             tsa_path = os.path.join(case_info.case_dir, "seal_tsa.tsr")
-            add_step("timestamp", "RFC 3161 timestamp token", "warning",
-                     (f"Token present ({os.path.getsize(tsa_path)} bytes), but status, imprint, nonce, and TSA certificate chain are not validated." if os.path.exists(tsa_path)
-                      else "No timestamp token is present."), tsa_path)
+            query_path = os.path.join(case_info.case_dir, "seal_tsa.tsq")
+            seal_path = os.path.join(case_info.case_dir, "seal.json")
+            if os.path.exists(tsa_path):
+                from core.verification import verify_rfc3161_token
+                ca_file = os.environ.get("XTRACTR_TSA_CA_FILE")
+                try:
+                    with open(tsa_path, "rb") as stream:
+                        token = stream.read()
+                    with open(query_path, "rb") as stream:
+                        query = stream.read()
+                    with open(seal_path, "rb") as stream:
+                        seal_data = stream.read()
+                    tsa_ok, tsa_detail = verify_rfc3161_token(
+                        token, seal_data, ca_file,
+                        os.environ.get("XTRACTR_TSA_POLICY", ""), query,
+                        os.environ.get("XTRACTR_TSA_DIGEST", "sha256"))
+                    add_step("timestamp", "RFC 3161 timestamp token", "passed" if tsa_ok else "failed",
+                             tsa_detail, tsa_path)
+                except (OSError, ValueError) as exc:
+                    add_step("timestamp", "RFC 3161 timestamp token", "failed",
+                             f"Timestamp verification inputs unavailable or malformed: {exc}", tsa_path)
+            else:
+                add_step("timestamp", "RFC 3161 timestamp token", "info",
+                         "No external timestamp token is present.", tsa_path)
 
             failed = sum(s["status"] == "failed" for s in steps)
             warnings = sum(s["status"] == "warning" for s in steps)

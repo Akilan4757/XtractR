@@ -68,39 +68,9 @@ EXIT_JSONL_MISMATCH = 14
 
 def verify_rfc3161_token(token: bytes, stamped_data: bytes, ca_file: str, policy: str = "",
                          query: bytes = None, digest_policy: str = "sha256"):
-    """Verify RFC 3161 response status, imprint, CMS signature and TSA chain via OpenSSL.
-
-    A caller-provided CA bundle is mandatory: the token's embedded certificates are
-    not trust anchors. OpenSSL's TS verifier checks the response status, imprint,
-    signature and chain. ``policy`` optionally pins the required policy OID.
-    """
-    if not ca_file or not os.path.isfile(ca_file):
-        return False, "A trusted TSA CA bundle is required (--tsa-ca-file / XTRACTR_TSA_CA_FILE)."
-    if not query:
-        return False, "The signed RFC 3161 request record (including nonce) is missing."
-    if digest_policy.lower() != "sha256":
-        return False, f"Unsupported or disallowed imprint digest policy: {digest_policy}. Only sha256 is enabled."
-    openssl = os.environ.get("XTRACTR_OPENSSL", "openssl")
-    with tempfile.TemporaryDirectory(prefix="xtractr-tsa-") as temp:
-        token_path = os.path.join(temp, "token.tsr")
-        data_path = os.path.join(temp, "seal.json")
-        query_path = os.path.join(temp, "request.tsq")
-        with open(token_path, "wb") as f:
-            f.write(token)
-        with open(data_path, "wb") as f:
-            f.write(stamped_data)
-        with open(query_path, "wb") as f:
-            f.write(query)
-        cmd = [openssl, "ts", "-verify", "-in", token_path, "-queryfile", query_path,
-               "-data", data_path, "-CAfile", ca_file]
-        if policy:
-            cmd.extend(["-policy", policy])
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return False, f"Could not run TSA verification: {exc}"
-        output = (result.stdout + " " + result.stderr).strip()
-        return result.returncode == 0, output or ("RFC 3161 verification passed" if result.returncode == 0 else "OpenSSL verification failed")
+    """Compatibility shim; shared service owns all RFC 3161 checks."""
+    from core.verification import verify_rfc3161_token as verify_timestamp
+    return verify_timestamp(token, stamped_data, ca_file, policy, query, digest_policy)
 
 COLORS = {
     "GREEN": "\033[92m",
