@@ -16,6 +16,11 @@ from typing import Dict, List, Optional, Tuple
 _HEADER_SIGNATURES: Tuple[Tuple[int, bytes, str], ...] = (
     (0, b"SQLite format 3\x00", "sqlite"),
     (0, b"EVF\x09\x0d\x0a\xff\x00", "ewf_image"),
+    (0, b"EVF2\x0d\x0a\x81\x00", "ewf_image"),
+    (0, b"KDMV", "vmdk_image"),
+    (0, b"# Disk DescriptorFile", "vmdk_image"),
+    (0, b"vhdxfile", "vhdx_image"),
+    (0, b"QFI\xfb", "qcow2_image"),
     (0, b"PK\x03\x04", "zip_archive"),
     (0, b"PK\x05\x06", "zip_archive"),
     (0, b"\x1f\x8b", "gzip_archive"),
@@ -84,6 +89,12 @@ _EXPECTED_KINDS_BY_EXT: Dict[str, Tuple[str, ...]] = {
     ".pcap": ("pcap", "pcapng"),
     ".pcapng": ("pcapng",),
     ".e01": ("ewf_image",),
+    ".ex01": ("ewf_image",),
+    ".vmdk": ("vmdk_image",),
+    ".vhd": ("vhd_image",),
+    ".vhdx": ("vhdx_image",),
+    ".qcow2": ("qcow2_image",),
+    ".iso": ("optical_iso",),
     ".tar": ("tar_archive",),
     ".gz": ("gzip_archive",),
     ".tgz": ("gzip_archive",),
@@ -166,6 +177,15 @@ def classify_file(file_path: str) -> ClassificationResult:
 
     kind = identify_bytes(head, base_name)
     flags: List[str] = []
+
+    if kind == "unknown" and ext == ".vhd":
+        from .vfs.image_segments import has_vhd_footer
+        if has_vhd_footer(abs_path):
+            kind = "vhd_image"
+
+    if kind == "unknown" and ext == ".001":
+        kind = "split_raw_image"
+        flags.append("split_image_segment")
 
     if kind == "unknown" and ext == ".bin" and size_bytes >= 50_000_000:
         kind = "raw_phone_dump"
