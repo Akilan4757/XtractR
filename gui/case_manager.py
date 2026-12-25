@@ -895,7 +895,10 @@ class CaseManager:
                     tsa_ok, tsa_detail = verify_rfc3161_token(
                         token, seal_data, ca_file,
                         os.environ.get("XTRACTR_TSA_POLICY", ""), query,
-                        os.environ.get("XTRACTR_TSA_DIGEST", "sha256"))
+                        os.environ.get("XTRACTR_TSA_DIGEST", "sha256"),
+                        os.environ.get("XTRACTR_TSA_CRL_FILE"),
+                        os.environ.get("XTRACTR_TSA_SIGNATURE_ALGORITHMS",
+                                       "sha256WithRSAEncryption,ecdsa-with-SHA256,ED25519"))
                     add_step("timestamp", "RFC 3161 timestamp token", "passed" if tsa_ok else "failed",
                              tsa_detail, tsa_path)
                 except (OSError, ValueError) as exc:

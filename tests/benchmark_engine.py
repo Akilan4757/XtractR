@@ -8,7 +8,7 @@ Usage:
     python -m tests.benchmark_engine [--output-dir <dir>]
 
 Report contains:
-  - Per-parser precision/recall/F1
+  - Per-parser count-agreement bounds (not record-level precision/recall)
   - Per-parser latency (ms)
   - Global totals
   - Ground truth comparison (expected vs actual counts)
@@ -27,6 +27,17 @@ from core.ingest import get_vfs
 from core.baseline import create_baseline
 from core.plugin_engine import PluginEngine
 from core.integrity import canonical_json
+
+
+def count_proxy(expected, actual):
+    """Return count agreement only; counts cannot establish record identity."""
+    matched_count_upper_bound = min(expected, actual)
+    excess = max(0, actual - expected)
+    shortfall = max(0, expected - actual)
+    precision = matched_count_upper_bound / actual if actual else 0.0
+    recall = matched_count_upper_bound / expected if expected else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return excess, shortfall, precision, recall, f1
 
 
 def load_ground_truth():
@@ -84,42 +95,40 @@ def run_benchmark(output_dir=None):
     parser_results = []
     total_expected = 0
     total_actual = 0
-    total_tp = 0
+    total_excess = 0
+    total_shortfall = 0
 
     for gt_entry in gt["artifacts"]:
         parser_name = gt_entry["parser"]
         expected = gt_entry["expected_count"]
         actual = actual_counts.get(parser_name, 0)
 
-        # True positives = min(expected, actual)
-        tp = min(expected, actual)
-        fp = max(0, actual - expected)
-        fn = max(0, expected - actual)
-
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        recall    = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1        = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+        # Counts alone cannot identify record-level true positives. This is an
+        # upper bound / count-agreement proxy, never a forensic precision claim.
+        excess, shortfall, precision, recall, f1 = count_proxy(expected, actual)
 
         parser_results.append({
             "parser": parser_name,
             "artifact_type": gt_entry["artifact_type"],
             "expected_count": expected,
             "actual_count": actual,
-            "true_positives": tp,
-            "false_positives": fp,
-            "false_negatives": fn,
-            "precision": round(precision, 4),
-            "recall": round(recall, 4),
-            "f1_score": round(f1, 4),
+            "count_excess": excess,
+            "count_shortfall": shortfall,
+            "record_level_metrics": "not_measured: ground truth has expected counts and selected samples, not complete expected records",
+            "count_precision_proxy": round(precision, 4),
+            "count_recall_proxy": round(recall, 4),
+            "count_f1_proxy": round(f1, 4),
         })
 
         total_expected += expected
         total_actual += actual
-        total_tp += tp
+        total_excess += excess
+        total_shortfall += shortfall
 
     # Global metrics
-    global_precision = total_tp / total_actual if total_actual > 0 else 0.0
-    global_recall    = total_tp / total_expected if total_expected > 0 else 0.0
+    count_match_bound = total_expected - total_shortfall
+    global_precision = count_match_bound / total_actual if total_actual > 0 else 0.0
+    global_recall    = count_match_bound / total_expected if total_expected > 0 else 0.0
     global_f1        = (2 * global_precision * global_recall /
                         (global_precision + global_recall)
                         if (global_precision + global_recall) > 0 else 0.0)
@@ -129,10 +138,14 @@ def run_benchmark(output_dir=None):
         "dataset_version": gt.get("dataset_version", "unknown"),
         "total_expected_artifacts": total_expected,
         "total_actual_artifacts": total_actual,
-        "total_true_positives": total_tp,
-        "global_precision": round(global_precision, 4),
-        "global_recall": round(global_recall, 4),
-        "global_f1_score": round(global_f1, 4),
+        "total_count_excess": total_excess,
+        "total_count_shortfall": total_shortfall,
+        "metric_semantics": "Count-only upper-bound proxies; not record-level extraction precision/recall.",
+        "global_record_level_precision": None,
+        "global_record_level_recall": None,
+        "global_count_precision_proxy": round(global_precision, 4),
+        "global_count_recall_proxy": round(global_recall, 4),
+        "global_count_f1_proxy": round(global_f1, 4),
         "total_execution_ms": round(total_ms, 2),
         "parser_results": parser_results,
     }
@@ -164,9 +177,10 @@ def print_report(report):
     print(f"  Dataset Version:     {report['dataset_version']}")
     print(f"  Total Expected:      {report['total_expected_artifacts']}")
     print(f"  Total Actual:        {report['total_actual_artifacts']}")
-    print(f"  Global Precision:    {report['global_precision']:.4f}")
-    print(f"  Global Recall:       {report['global_recall']:.4f}")
-    print(f"  Global F1:           {report['global_f1_score']:.4f}")
+    print("  Metric semantics:     count-only proxies, not record-level accuracy")
+    print(f"  Count precision proxy: {report['global_count_precision_proxy']:.4f}")
+    print(f"  Count recall proxy:    {report['global_count_recall_proxy']:.4f}")
+    print(f"  Count F1 proxy:        {report['global_count_f1_proxy']:.4f}")
     print(f"  Execution Time:      {report['total_execution_ms']:.2f} ms")
     print("-"*60)
 
@@ -174,7 +188,9 @@ def print_report(report):
         status = "✓" if p["expected_count"] == p["actual_count"] else "✗"
         print(f"  {status} {p['parser']:<25} "
               f"exp={p['expected_count']:>4} act={p['actual_count']:>4} "
-              f"P={p['precision']:.2f} R={p['recall']:.2f} F1={p['f1_score']:.2f}")
+              f"count-P={p['count_precision_proxy']:.2f} "
+              f"count-R={p['count_recall_proxy']:.2f} "
+              f"count-F1={p['count_f1_proxy']:.2f}")
 
     print("="*60)
 

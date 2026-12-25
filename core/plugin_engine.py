@@ -21,6 +21,8 @@ import hashlib
 import multiprocessing
 import ast
 import difflib
+import ctypes
+from ctypes import wintypes
 from queue import Empty as QueueEmpty
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import List, Dict, Type, Tuple, Any, Optional, Iterable, Set
@@ -38,6 +40,79 @@ MAX_WALL_SECONDS = 45                   # 45s wall clock (allows for I/O wait be
 MAX_ARTIFACT_COUNT = 100_000            # Per plugin
 MAX_OUTPUT_BYTES = 100 * 1024 * 1024    # 100 MB cumulative artifact details size
 
+_WINDOWS_JOB_HANDLE = None
+
+
+class ResourceLimitError(RuntimeError):
+    """The worker could not establish configured OS resource limits."""
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_ulonglong) for name in (
+        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+
+class _BasicLimitInfo(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_longlong),
+        ("PerJobUserTimeLimit", ctypes.c_longlong),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _ExtendedLimitInfo(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _BasicLimitInfo),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+def _apply_windows_job_limits():
+    """Apply CPU/memory limits. This is not filesystem or network isolation."""
+    global _WINDOWS_JOB_HANDLE
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                 wintypes.LPVOID, wintypes.DWORD]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        raise ResourceLimitError(f"CreateJobObjectW failed: {ctypes.get_last_error()}")
+    info = _ExtendedLimitInfo()
+    # JOB_OBJECT_LIMIT_PROCESS_TIME | PROCESS_MEMORY | JOB_MEMORY | KILL_ON_JOB_CLOSE
+    info.BasicLimitInformation.LimitFlags = 0x0002 | 0x0100 | 0x0200 | 0x2000
+    info.BasicLimitInformation.PerProcessUserTimeLimit = MAX_CPU_SECONDS * 10_000_000
+    info.ProcessMemoryLimit = MAX_MEMORY_BYTES
+    info.JobMemoryLimit = MAX_MEMORY_BYTES
+    if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        code = ctypes.get_last_error()
+        kernel32.CloseHandle(job)
+        raise ResourceLimitError(f"SetInformationJobObject failed: {code}")
+    if not kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()):
+        code = ctypes.get_last_error()
+        kernel32.CloseHandle(job)
+        raise ResourceLimitError(f"AssignProcessToJobObject failed: {code}")
+    # Keep the job alive for the worker lifetime; closing it kills the worker.
+    _WINDOWS_JOB_HANDLE = job
+
 
 def _plugin_process_entry(result_queue, *worker_args):
     try:
@@ -48,11 +123,12 @@ def _plugin_process_entry(result_queue, *worker_args):
 
 def _apply_resource_limits():
     """
-    Apply resource limits in the child process.
-    Only effective on Linux/Unix (uses resource module).
+    Apply CPU/memory resource limits in the child process on Windows or Unix.
+    This does not contain filesystem or network access.
     """
     if platform.system() == "Windows":
-        return  # resource module not available on Windows
+        _apply_windows_job_limits()
+        return
     
     try:
         import resource
@@ -61,8 +137,8 @@ def _apply_resource_limits():
         # CPU time limit
         resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS + 5))
     except (ImportError, ValueError, OSError) as e:
-        # Log but don't fail — limits are defense-in-depth, not sole protection
-        pass
+        # Fail closed when even the declared CPU/memory limits cannot be applied.
+        raise ResourceLimitError(f"Unix resource limits could not be applied: {e}") from e
 
 
 def _run_plugin_isolated(
@@ -438,13 +514,21 @@ class PluginEngine:
     """
     Manages discovery and execution of XtractR plugins.
     
-    Phase 2: Each plugin runs in a separate OS process via ProcessPoolExecutor,
-    with resource.setrlimit() enforcing memory (512MB) and CPU (30s) caps.
+    Plugins run in child processes with CPU/memory limits. This is resource
+    containment, not a filesystem/network sandbox. Strict mode refuses to run
+    until a backend with those restrictions is configured.
     """
     
-    def __init__(self, plugin_dir: str, db: Optional[CaseDatabase] = None):
+    def __init__(self, plugin_dir: str, db: Optional[CaseDatabase] = None,
+                 isolation_mode: Optional[str] = None):
         self.plugin_dir = plugin_dir
         self.db = db
+        self.isolation_mode = (isolation_mode or os.environ.get(
+            "XTRACTR_PLUGIN_ISOLATION", "resource")).strip().lower()
+        if self.isolation_mode not in {"resource", "strict"}:
+            raise ValueError("XTRACTR_PLUGIN_ISOLATION must be 'resource' or 'strict'")
+        if self.isolation_mode == "resource":
+            logger.warning("Plugin execution has process/resource limits only; filesystem and network access are not sandboxed")
         self.plugins: List[PluginInfo] = []
         self._plugin_hashes: Dict[str, str] = {}
         self._discover_plugins()
@@ -719,6 +803,12 @@ class PluginEngine:
         ])
         if self.db is None:
             raise RuntimeError("CaseDatabase is required to execute plugins (use dry_run=True or list_plugins() without a DB)")
+
+        if self.isolation_mode == "strict":
+            message = ("Strict plugin isolation is unavailable: this build has no enforced filesystem/network sandbox. "
+                       "Refusing to execute parsers against untrusted evidence.")
+            self.db.log_event("PLUGIN_ISOLATION_REFUSED", message, actor="SYSTEM")
+            raise RuntimeError(message)
 
         if is_filtered:
             filter_summary = {

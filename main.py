@@ -143,6 +143,10 @@ def main():
     cmd_export = subparsers.add_parser("export", help="Create Export Bundle")
     cmd_export.add_argument("--case-dir", required=True)
 
+    # CASE/UCO interoperability adapter from the active core DB.
+    cmd_uco = subparsers.add_parser("export-case-uco", help="Export core case artifacts as CASE/UCO JSON-LD")
+    cmd_uco.add_argument("--case-dir", required=True)
+
     args = parser.parse_args()
 
     if not args.command:
@@ -424,6 +428,12 @@ def main():
             res = export_attack_layer(db, args.case_dir, domain=args.domain)
             db.log_event("ATTACK_LAYER_EXPORTED", f"Exported {res['techniques_mapped']} techniques ({args.domain})")
             print(_json.dumps(res, indent=2, sort_keys=True))
+
+        elif args.command == "export-case-uco":
+            from core.case_uco import export_case_uco
+            path = export_case_uco(db, args.case_dir)
+            db.log_event("CASE_UCO_EXPORTED", f"CASE/UCO JSON-LD written: {os.path.basename(path)}")
+            print(path)
 
         elif args.command == "jobs-status":
             import json as _json

@@ -32,6 +32,7 @@ from core.baseline import create_baseline
 from core.timeline import TimelineEngine
 from core.export import ExportManager
 from core.integrity import canonical_json
+from core.tsa import TSAClient
 
 
 # Expected exit codes (matching xtractr_verify.py)
@@ -88,7 +89,13 @@ def sealed_case():
 
     # Export (creates seal.json + ZIP bundle with full Merkle binding)
     exporter = ExportManager(db, identity, case_dir)
-    bundle_path = exporter.create_bundle()
+    original_timestamp_request = TSAClient.request_timestamp
+    try:
+        # Mutation tests target local seal/Merkle behavior, not live TSA policy.
+        TSAClient.request_timestamp = lambda self, data: None
+        bundle_path = exporter.create_bundle()
+    finally:
+        TSAClient.request_timestamp = original_timestamp_request
 
     db.close()
 

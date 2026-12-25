@@ -67,10 +67,13 @@ EXIT_JSONL_MISMATCH = 14
 
 
 def verify_rfc3161_token(token: bytes, stamped_data: bytes, ca_file: str, policy: str = "",
-                         query: bytes = None, digest_policy: str = "sha256"):
+                         query: bytes = None, digest_policy: str = "sha256", crl_file=None,
+                         signature_algorithms=None):
     """Compatibility shim; shared service owns all RFC 3161 checks."""
     from core.verification import verify_rfc3161_token as verify_timestamp
-    return verify_timestamp(token, stamped_data, ca_file, policy, query, digest_policy)
+    return verify_timestamp(token, stamped_data, ca_file, policy, query, digest_policy,
+                            crl_file=crl_file,
+                            allowed_signature_algorithms=signature_algorithms)
 
 COLORS = {
     "GREEN": "\033[92m",
@@ -657,7 +660,8 @@ def verify_merkle_seal(case_dir, pub_key_path):
 
 def verify_bundle_archive(bundle_path, expected_fingerprint=None, check_evidence=True,
                           progress_cb=None, max_uncompressed_bytes=64 * 1024**3,
-                          tsa_ca_file=None, tsa_policy=None, tsa_digest="sha256"):
+                          tsa_ca_file=None, tsa_policy=None, tsa_digest="sha256", tsa_crl_file=None,
+                          tsa_signature_algorithms=None):
     """Verify a received XtractR ZIP without extracting its contents to a case folder.
 
     Only the SQLite database, seal, public key, and optional custody ledger are copied
@@ -1056,12 +1060,15 @@ def verify_bundle_archive(bundle_path, expected_fingerprint=None, check_evidence
             if tsa_info:
                 ca_file = tsa_ca_file or os.environ.get("XTRACTR_TSA_CA_FILE")
                 policy = tsa_policy or os.environ.get("XTRACTR_TSA_POLICY", "")
+                crl_file = tsa_crl_file or os.environ.get("XTRACTR_TSA_CRL_FILE")
                 try:
                     token = archive.read("seal_tsa.tsr")
                     seal = archive.read("seal.json")
                     query = archive.read("seal_tsa.tsq") if "seal_tsa.tsq" in members else None
                     valid, detail = verify_rfc3161_token(token, seal, ca_file, policy,
-                                                         query=query, digest_policy=tsa_digest)
+                                                         query=query, digest_policy=tsa_digest,
+                                                         crl_file=crl_file,
+                                                         signature_algorithms=tsa_signature_algorithms)
                     add("timestamp", "RFC 3161 timestamp token", "passed" if valid else "failed",
                         detail, "seal_tsa.tsr")
                 except Exception as exc:
@@ -1095,6 +1102,10 @@ def main():
                                help="Required RFC 3161 policy OID (or XTRACTR_TSA_POLICY)")
     bundle_parser.add_argument("--tsa-digest", default=os.environ.get("XTRACTR_TSA_DIGEST", "sha256"),
                                help="Allowed imprint digest (currently only sha256 is supported)")
+    bundle_parser.add_argument("--tsa-crl-file", default=os.environ.get("XTRACTR_TSA_CRL_FILE"),
+                               help="Trusted CRL PEM required for TSA certificate revocation checking")
+    bundle_parser.add_argument("--tsa-signature-algorithms", default=os.environ.get(
+        "XTRACTR_TSA_SIGNATURE_ALGORITHMS", "sha256WithRSAEncryption,ecdsa-with-SHA256,ED25519"))
 
     # New-style: xtractr_verify.py verify <case_dir> --pub-key <path>
     verify_parser = subparsers.add_parser("verify", help="Verify a case directory")
@@ -1107,6 +1118,9 @@ def main():
     verify_parser.add_argument("--tsa-ca-file", default=os.environ.get("XTRACTR_TSA_CA_FILE"))
     verify_parser.add_argument("--tsa-policy", default=os.environ.get("XTRACTR_TSA_POLICY", ""))
     verify_parser.add_argument("--tsa-digest", default=os.environ.get("XTRACTR_TSA_DIGEST", "sha256"))
+    verify_parser.add_argument("--tsa-crl-file", default=os.environ.get("XTRACTR_TSA_CRL_FILE"))
+    verify_parser.add_argument("--tsa-signature-algorithms", default=os.environ.get(
+        "XTRACTR_TSA_SIGNATURE_ALGORITHMS", "sha256WithRSAEncryption,ecdsa-with-SHA256,ED25519"))
 
     # Legacy: xtractr_verify.py --case-dir <dir> --pub-key <path>
     parser.add_argument("--case-dir", help="Path to case directory (legacy)")
@@ -1118,6 +1132,9 @@ def main():
     parser.add_argument("--tsa-ca-file", default=os.environ.get("XTRACTR_TSA_CA_FILE"))
     parser.add_argument("--tsa-policy", default=os.environ.get("XTRACTR_TSA_POLICY", ""))
     parser.add_argument("--tsa-digest", default=os.environ.get("XTRACTR_TSA_DIGEST", "sha256"))
+    parser.add_argument("--tsa-crl-file", default=os.environ.get("XTRACTR_TSA_CRL_FILE"))
+    parser.add_argument("--tsa-signature-algorithms", default=os.environ.get(
+        "XTRACTR_TSA_SIGNATURE_ALGORITHMS", "sha256WithRSAEncryption,ecdsa-with-SHA256,ED25519"))
 
     args = parser.parse_args()
 
@@ -1129,6 +1146,8 @@ def main():
             tsa_ca_file=args.tsa_ca_file,
             tsa_policy=args.tsa_policy,
             tsa_digest=args.tsa_digest,
+            tsa_crl_file=args.tsa_crl_file,
+            tsa_signature_algorithms=args.tsa_signature_algorithms,
         )
         for check in result["steps"]:
             level = {"passed": "GREEN", "warning": "YELLOW", "info": "INFO", "failed": "RED"}.get(check["status"], "INFO")
@@ -1149,7 +1168,8 @@ def main():
         strict = args.strict
         expected_fingerprint = args.expect_fingerprint
         allow_unpinned = args.allow_unpinned
-        tsa_ca_file, tsa_policy, tsa_digest = args.tsa_ca_file, args.tsa_policy, args.tsa_digest
+        tsa_ca_file, tsa_policy, tsa_digest, tsa_crl_file = args.tsa_ca_file, args.tsa_policy, args.tsa_digest, args.tsa_crl_file
+        tsa_signature_algorithms = args.tsa_signature_algorithms
     elif args.case_dir and (args.pub_key or args.cert):
         case_dir = args.case_dir
         pub_key = args.pub_key
@@ -1157,7 +1177,8 @@ def main():
         strict = getattr(args, 'strict', False)
         expected_fingerprint = args.expect_fingerprint
         allow_unpinned = args.allow_unpinned
-        tsa_ca_file, tsa_policy, tsa_digest = args.tsa_ca_file, args.tsa_policy, args.tsa_digest
+        tsa_ca_file, tsa_policy, tsa_digest, tsa_crl_file = args.tsa_ca_file, args.tsa_policy, args.tsa_digest, args.tsa_crl_file
+        tsa_signature_algorithms = args.tsa_signature_algorithms
     else:
         parser.print_help()
         sys.exit(1)
@@ -1368,7 +1389,7 @@ def main():
                     seal_bytes = stream.read()
                 tsa_ok, tsa_detail = verify_rfc3161_token(
                     tsa_token, seal_bytes, tsa_ca_file, tsa_policy,
-                    tsa_query, tsa_digest)
+                    tsa_query, tsa_digest, tsa_crl_file, tsa_signature_algorithms)
             except OSError as exc:
                 tsa_ok, tsa_detail = False, f"Timestamp verification input missing/unreadable: {exc}"
             print_result(f"RFC 3161 timestamp: {tsa_detail}", "GREEN" if tsa_ok else "RED")

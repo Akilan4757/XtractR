@@ -23,6 +23,7 @@ Platform capabilities are added around this pipeline. They must not replace it, 
 - Fix RFC 3161 invocation and nonce/request-imprint validation; produce OpenSSL-generated fixtures for valid, tampered, replayed, untrusted, expired, wrong-policy and malformed cases.
 - One verification service for case directory and ZIP bundle; CLI and GUI surface the same result codes and reasons.
 - Run the complete suite on Windows and Linux in CI. Publish OpenSSL/Python versions and test results; no “verified” status when a configured check is unavailable.
+- Require an explicit CA bundle and CRL for authenticated TSA status; enforce certificate time validity, timestamping EKU, request nonce/imprint, configured policy, SHA-256 and a signature-algorithm allowlist.
 - Preserve a minimal Android gold set with source hashes, expected artifact records and explicit unsupported cases.
 
 **Gate:** all integrity-positive fixtures pass and all negative fixtures fail; no regression in Ed25519, Merkle, ledger or evidence-byte tests.
@@ -56,7 +57,7 @@ Platform capabilities are added around this pipeline. They must not replace it, 
 ## Architecture and migration rules
 
 1. `core/` owns the canonical case schema, identity and verification semantics.
-2. Legacy `orchestrator/` modules stay compatibility-only until a migration adapter maps their records into current core types with round-trip and tamper tests. No production path may create a parallel ledger or key identity.
+2. Legacy `orchestrator/` modules stay compatibility-only except for explicit adapters. CASE/UCO has a one-way adapter from the canonical core database, covered by an integration test; it does not import legacy DB/ledger/key state. The restored `custody_builder.py`, `lifecycle_builder.py`, and `metrics_builder.py` are zero-byte files in both the supplied original and current trees, so their intended implementations are unavailable and must not be reconstructed by assumption. No production path may create a parallel ledger or key identity.
 3. Every new service is tested against the CLI and GUI through the same service interface.
 4. Feature claims in README/demo material must link to test evidence or clearly say “experimental.”
 5. A maturity gate is complete only when the CI result and fixture report exist; code presence alone is not completion.

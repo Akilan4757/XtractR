@@ -6,7 +6,9 @@
 
 See [`docs/PLATFORM_MATURITY_PLAN.md`](docs/PLATFORM_MATURITY_PLAN.md) for the maturity roadmap that grows orchestration, tool integrations, supervised AI and validation around the existing evidence-preserving pipeline without replacing XtractR's Android-first core.
 
-> **Project identity:** XtractR remains an Android-first, evidence-preserving extraction pipeline: source ingest/baseline → artifact parsing → timeline/report → signed, independently verifiable export. Broader platform plugins are optional extensions; they do not replace that original workflow. The original `orchestrator/` code is restored here (including UCO/custody/lifecycle reporting) for compatibility. Its legacy signing interface now requires a passphrase and stores encrypted private keys. Current production flows should continue using `core/` and `core.crypto.IdentityManager`.
+The restored CASE/UCO exporter is now exposed as a **core-database adapter**: run `python main.py export-case-uco --case-dir <case-dir>` before the final `export` command so the resulting JSON-LD can be covered by the signed export manifest. It does not create a second case database or investigator identity.
+
+> **Project identity:** XtractR remains an Android-first, evidence-preserving extraction pipeline: source ingest/baseline → artifact parsing → timeline/report → signed, independently verifiable export. Broader platform plugins are optional extensions; they do not replace that original workflow. The original `orchestrator/` compatibility code and CASE/UCO exporter are restored; only the UCO path has an adapter to the active core DB. Several old report-builder files are empty placeholders, not working reporting implementations. The legacy signing interface now requires a passphrase and stores encrypted private keys. Current production flows should continue using `core/` and `core.crypto.IdentityManager`.
 
 <p align="center">
   <strong>Digital Forensics Evidence Extraction Engine</strong><br/>

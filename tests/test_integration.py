@@ -28,6 +28,9 @@ def test_full_lifecycle_cli(case_env):
     env = os.environ.copy()
     env["PYTHONPATH"] = os.getcwd()
     env["XTRACTR_PASSPHRASE"] = "testpassphrase"
+    # Keep this chain-of-custody integration deterministic and offline. RFC 3161
+    # positive/negative cases are exercised separately with generated fixtures.
+    env["XTRACTR_TSA_URL"] = ""
     
     def run_cmd(args):
         cmd = [sys.executable, main_py] + args

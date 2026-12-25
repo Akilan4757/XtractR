@@ -1,6 +1,7 @@
 """Shared trust-sensitive verification helpers used by CLI and GUI."""
 import hashlib
 import os
+import re
 import subprocess
 import tempfile
 
@@ -60,7 +61,8 @@ def _parse_ts_query(query, stamped_data, required_digest="sha256"):
 
 
 def verify_rfc3161_token(token, stamped_data, ca_file, policy="", query=None,
-                         digest_policy="sha256", openssl=None):
+                         digest_policy="sha256", openssl=None, crl_file=None,
+                         allowed_signature_algorithms=None):
     """Verify request binding then RFC 3161 response using explicitly trusted CA roots.
 
     OpenSSL receives the request file only: -queryfile and -data are mutually
@@ -72,6 +74,8 @@ def verify_rfc3161_token(token, stamped_data, ca_file, policy="", query=None,
         return False, "The signed RFC 3161 request record (including nonce) is missing."
     if digest_policy.lower() != "sha256":
         return False, f"Unsupported or disallowed imprint digest policy: {digest_policy}."
+    if not crl_file or not os.path.isfile(crl_file):
+        return False, "A trusted TSA CRL is required; revocation status is otherwise incomplete."
     try:
         _parse_ts_query(query, stamped_data, digest_policy)
     except ValueError as exc:
@@ -92,10 +96,68 @@ def verify_rfc3161_token(token, stamped_data, ca_file, policy="", query=None,
             version_result = subprocess.run([executable, "version"], capture_output=True,
                                             text=True, timeout=10, check=False)
             version = (version_result.stdout or version_result.stderr).strip() or "OpenSSL version unknown"
+            ts_text = subprocess.run([executable, "ts", "-reply", "-in", token_path, "-text"],
+                                     capture_output=True, text=True, timeout=10, check=False)
+            if ts_text.returncode:
+                return False, "Malformed timestamp response: " + (ts_text.stderr.strip() or "OpenSSL could not parse response")
+            policy_match = re.search(r"^Policy OID:\s*(\S+)\s*$", ts_text.stdout, flags=re.MULTILINE)
+            actual_policy = policy_match.group(1) if policy_match else ""
+            if policy and actual_policy != policy:
+                return False, f"TSA policy OID mismatch: expected {policy}, received {actual_policy or 'missing'}"
+            cms_path = os.path.join(temp, "token.der")
+            extract_result = subprocess.run([executable, "ts", "-reply", "-in", token_path,
+                                             "-token_out", "-out", cms_path],
+                                            capture_output=True, text=True, timeout=10, check=False)
+            if extract_result.returncode:
+                return False, "Malformed RFC 3161 token: " + (extract_result.stderr.strip() or "OpenSSL could not decode token")
+            text_result = subprocess.run([executable, "cms", "-cmsout", "-print", "-inform", "DER", "-in", cms_path],
+                                         capture_output=True, text=True, timeout=10, check=False)
+            if text_result.returncode:
+                return False, "Malformed RFC 3161 CMS token: " + (text_result.stderr.strip() or "OpenSSL could not decode CMS")
+            signer_info = text_result.stdout.split("signerInfos:", 1)[-1]
+            digest_match = re.search(r"digestAlgorithm:\s*\n\s*algorithm:\s*([^\s(]+)", signer_info)
+            signature_match = re.search(r"signatureAlgorithm:\s*\n\s*algorithm:\s*([^\s(]+)", signer_info)
+            digest_algorithm = digest_match.group(1) if digest_match else ""
+            signature_algorithm = signature_match.group(1) if signature_match else ""
+            signature_line = ("sha256WithRSAEncryption" if digest_algorithm.lower() == "sha256" and
+                              signature_algorithm.lower() == "rsaencryption" else signature_algorithm)
+            allowed = allowed_signature_algorithms or ("sha256WithRSAEncryption", "ecdsa-with-SHA256", "ED25519")
+            if isinstance(allowed, str):
+                allowed = tuple(item.strip() for item in allowed.split(",") if item.strip())
+            if not signature_line or signature_line.lower() not in {item.lower() for item in allowed}:
+                return False, f"Disallowed/unknown TSA signature algorithm: {signature_line or 'missing'}"
+            certs_path = os.path.join(temp, "embedded-certs.pem")
+            signer_path = os.path.join(temp, "tsa-signer.pem")
+            chain_path = os.path.join(temp, "tsa-chain.pem")
+            cert_result = subprocess.run([executable, "pkcs7", "-inform", "DER", "-in", cms_path,
+                                          "-print_certs", "-out", certs_path],
+                                         capture_output=True, text=True, timeout=10, check=False)
+            if cert_result.returncode:
+                return False, "Could not extract TSA certificates from CMS token: " + cert_result.stderr.strip()
+            pem_text = open(certs_path, encoding="ascii").read()
+            certificates = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+                                      pem_text, flags=re.DOTALL)
+            if not certificates:
+                return False, "RFC 3161 token has no embedded TSA signer certificate"
+            with open(signer_path, "w", encoding="ascii") as stream:
+                stream.write(certificates[0] + "\n")
+            if len(certificates) > 1:
+                with open(chain_path, "w", encoding="ascii") as stream:
+                    stream.write("\n".join(certificates[1:]) + "\n")
+            chain_command = [executable, "verify", "-purpose", "timestampsign", "-CAfile", ca_file,
+                             "-CRLfile", crl_file, "-crl_check_all"]
+            if len(certificates) > 1:
+                chain_command += ["-untrusted", chain_path]
+            chain_command.append(signer_path)
+            chain_result = subprocess.run(chain_command, capture_output=True, text=True,
+                                          timeout=20, check=False)
+            if chain_result.returncode:
+                return False, "TSA certificate trust/EKU/validity/revocation failed: " + (chain_result.stderr.strip() or chain_result.stdout.strip())
             result = subprocess.run(command, capture_output=True, text=True,
                                     timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return False, f"OpenSSL verification could not complete: {exc}"
         detail = (result.stdout + " " + result.stderr).strip()
         detail = detail or ("RFC 3161 verification passed" if result.returncode == 0 else "OpenSSL verification failed")
-        return result.returncode == 0, f"{version}; policy={policy or 'any trusted policy'}; digest={digest_policy}; {detail}"
+        chain_detail = (chain_result.stdout + " " + chain_result.stderr).strip()
+        return result.returncode == 0, f"{version}; policy={policy or 'any trusted policy'}; digest={digest_policy}; signature={signature_line}; revocation=CRL checked; cert={chain_detail}; {detail}"
