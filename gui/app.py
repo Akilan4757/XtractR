@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 from werkzeug.exceptions import RequestEntityTooLarge
-from flask import Flask, render_template, request, jsonify, Response, send_file
+from flask import Flask, render_template, request, jsonify, Response, send_file, abort
 
 from .case_manager import CaseManager
 
@@ -29,6 +29,46 @@ def create_app(cases_root: str = None) -> Flask:
                 static_folder=os.path.join(os.path.dirname(__file__), "static"))
     # Leave room for multipart boundaries and the fingerprint fields around the file.
     app.config["MAX_CONTENT_LENGTH"] = MAX_VERIFY_UPLOAD_BYTES + 1024**2
+    # A non-loopback deployment must opt in to an explicit bearer secret.  This
+    # avoids exposing case data and signing operations merely by changing --host.
+    api_token = os.environ.get("XTRACTR_GUI_TOKEN", "")
+    app.config["XTRACTR_GUI_TOKEN"] = api_token
+
+    @app.before_request
+    def require_remote_authentication():
+        from ipaddress import ip_address
+        try:
+            remote = ip_address(request.remote_addr or "127.0.0.1")
+            is_loopback = remote.is_loopback
+        except ValueError:
+            is_loopback = False
+        if not is_loopback:
+            if len(api_token) < 32:
+                abort(403, description="Remote GUI access is disabled: configure a random XTRACTR_GUI_TOKEN (32+ characters).")
+            import hmac
+            supplied = request.headers.get("X-XtractR-Token", "")
+            auth = request.authorization
+            if auth and auth.type.lower() == "basic":
+                supplied = auth.password or ""
+            if not hmac.compare_digest(supplied, api_token):
+                abort(401, description="Valid X-XtractR-Token header required for remote access.")
+            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                origin = request.headers.get("Origin")
+                fetch_site = request.headers.get("Sec-Fetch-Site", "").lower()
+                if fetch_site in {"cross-site", "same-site"}:
+                    abort(403, description="Cross-origin state-changing request rejected.")
+                if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+                    abort(403, description="Cross-origin state-changing request rejected.")
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Cache-Control", "no-store")
+        if response.status_code == 401:
+            response.headers.setdefault("WWW-Authenticate", 'Basic realm="XtractR Forensics", charset="UTF-8"')
+        return response
 
     @app.errorhandler(RequestEntityTooLarge)
     def upload_too_large(_error):

@@ -42,6 +42,11 @@ Immutable custody ledgers (with dual SQLite + JSONL chains) and cryptographicall
 | **Tampered Seals** | Sealing Core | Domain-separated RFC 6962 Merkle tree & signed tree roots with an RFC 3161 token request over the signed seal; reply validation remains unimplemented | **Partial** |
 
 ## 4. Documentation Alignment Notes
+- GUI remote-access guard is implemented, but is **not a complete network deployment solution**: use TLS/reverse-proxy hardening, and treat loopback as trusted-user access. Plugin process isolation is not a complete OS sandbox.
+- Windows plugin CPU/memory containment is still not equivalent to Unix `setrlimit`; do not run hostile parsers/evidence on a shared Windows host until Job Object limits and filesystem/network restrictions are implemented and verified.
+- The original `orchestrator/` reporting and custody modules are restored as compatibility APIs. They are not silently substituted for the current `core/` case database pipeline; integrations should be migrated with explicit schema adapters and regression tests.
+- RFC 3161 verification is performed by OpenSSL's `ts -verify` using an out-of-band trusted CA PEM bundle (`--tsa-ca-file` / `XTRACTR_TSA_CA_FILE`), with optional policy OID pinning (`--tsa-policy` / `XTRACTR_TSA_POLICY`). The token's embedded certificates are not trust anchors. Missing trust configuration is reported as failure, not trusted time. Validate local OpenSSL availability/version and your organization's TSA policy before relying on the result.
+- The dashboard is unauthenticated only when accessed over a loopback connection. Non-loopback access requires a high-entropy `XTRACTR_GUI_TOKEN` (32+ characters); browsers can use HTTP Basic with the token as the password. Do not expose it directly to the Internet; use TLS and a trusted reverse proxy.
 - The verifier requires an out-of-band `--expect-fingerprint` by default. `--allow-unpinned` verifies internal consistency only and does not authenticate the signer.
 - Evidence Merkle leaves bind path, size, modification time, and SHA-256. This changes the bundle algorithm; old bundles need a legacy verifier path before compatibility can be claimed.
 - RFC 3161 replies are not yet parsed for status, imprint, nonce, certificate chain, or generation time. Token presence alone is not proof of a trusted timestamp.

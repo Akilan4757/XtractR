@@ -45,6 +45,7 @@ import re
 import stat
 import tempfile
 import zipfile
+import subprocess
 from collections import Counter
 from typing import List, Dict, Optional
 
@@ -63,6 +64,43 @@ EXIT_SIGNATURE_INVALID = 11
 EXIT_SCHEMA_MISMATCH = 12
 EXIT_VERSION_DRIFT = 13
 EXIT_JSONL_MISMATCH = 14
+
+
+def verify_rfc3161_token(token: bytes, stamped_data: bytes, ca_file: str, policy: str = "",
+                         query: bytes = None, digest_policy: str = "sha256"):
+    """Verify RFC 3161 response status, imprint, CMS signature and TSA chain via OpenSSL.
+
+    A caller-provided CA bundle is mandatory: the token's embedded certificates are
+    not trust anchors. OpenSSL's TS verifier checks the response status, imprint,
+    signature and chain. ``policy`` optionally pins the required policy OID.
+    """
+    if not ca_file or not os.path.isfile(ca_file):
+        return False, "A trusted TSA CA bundle is required (--tsa-ca-file / XTRACTR_TSA_CA_FILE)."
+    if not query:
+        return False, "The signed RFC 3161 request record (including nonce) is missing."
+    if digest_policy.lower() != "sha256":
+        return False, f"Unsupported or disallowed imprint digest policy: {digest_policy}. Only sha256 is enabled."
+    openssl = os.environ.get("XTRACTR_OPENSSL", "openssl")
+    with tempfile.TemporaryDirectory(prefix="xtractr-tsa-") as temp:
+        token_path = os.path.join(temp, "token.tsr")
+        data_path = os.path.join(temp, "seal.json")
+        query_path = os.path.join(temp, "request.tsq")
+        with open(token_path, "wb") as f:
+            f.write(token)
+        with open(data_path, "wb") as f:
+            f.write(stamped_data)
+        with open(query_path, "wb") as f:
+            f.write(query)
+        cmd = [openssl, "ts", "-verify", "-in", token_path, "-queryfile", query_path,
+               "-data", data_path, "-CAfile", ca_file]
+        if policy:
+            cmd.extend(["-policy", policy])
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, f"Could not run TSA verification: {exc}"
+        output = (result.stdout + " " + result.stderr).strip()
+        return result.returncode == 0, output or ("RFC 3161 verification passed" if result.returncode == 0 else "OpenSSL verification failed")
 
 COLORS = {
     "GREEN": "\033[92m",
@@ -648,7 +686,8 @@ def verify_merkle_seal(case_dir, pub_key_path):
 
 
 def verify_bundle_archive(bundle_path, expected_fingerprint=None, check_evidence=True,
-                          progress_cb=None, max_uncompressed_bytes=64 * 1024**3):
+                          progress_cb=None, max_uncompressed_bytes=64 * 1024**3,
+                          tsa_ca_file=None, tsa_policy=None, tsa_digest="sha256"):
     """Verify a received XtractR ZIP without extracting its contents to a case folder.
 
     Only the SQLite database, seal, public key, and optional custody ledger are copied
@@ -1045,9 +1084,18 @@ def verify_bundle_archive(bundle_path, expected_fingerprint=None, check_evidence
 
             tsa_info = members.get("seal_tsa.tsr")
             if tsa_info:
-                add("timestamp", "RFC 3161 timestamp token", "warning",
-                    f"Token is present ({tsa_info.file_size} bytes), but response status, imprint, nonce, and TSA certificate chain are not validated.",
-                    "seal_tsa.tsr")
+                ca_file = tsa_ca_file or os.environ.get("XTRACTR_TSA_CA_FILE")
+                policy = tsa_policy or os.environ.get("XTRACTR_TSA_POLICY", "")
+                try:
+                    token = archive.read("seal_tsa.tsr")
+                    seal = archive.read("seal.json")
+                    query = archive.read("seal_tsa.tsq") if "seal_tsa.tsq" in members else None
+                    valid, detail = verify_rfc3161_token(token, seal, ca_file, policy,
+                                                         query=query, digest_policy=tsa_digest)
+                    add("timestamp", "RFC 3161 timestamp token", "passed" if valid else "failed",
+                        detail, "seal_tsa.tsr")
+                except Exception as exc:
+                    add("timestamp", "RFC 3161 timestamp token", "failed", str(exc), "seal_tsa.tsr")
             else:
                 add("timestamp", "RFC 3161 timestamp token", "info",
                     "No external timestamp token is included.", "seal_tsa.tsr")
@@ -1071,6 +1119,12 @@ def main():
                                help="Allow integrity-only verification when no trusted fingerprint is available")
     bundle_parser.add_argument("--skip-evidence", action="store_true",
                                help="Skip hashing included evidence payload bytes")
+    bundle_parser.add_argument("--tsa-ca-file", default=os.environ.get("XTRACTR_TSA_CA_FILE"),
+                               help="Trusted CA PEM bundle for RFC 3161 validation (or XTRACTR_TSA_CA_FILE)")
+    bundle_parser.add_argument("--tsa-policy", default=os.environ.get("XTRACTR_TSA_POLICY"),
+                               help="Required RFC 3161 policy OID (or XTRACTR_TSA_POLICY)")
+    bundle_parser.add_argument("--tsa-digest", default=os.environ.get("XTRACTR_TSA_DIGEST", "sha256"),
+                               help="Allowed imprint digest (currently only sha256 is supported)")
 
     # New-style: xtractr_verify.py verify <case_dir> --pub-key <path>
     verify_parser = subparsers.add_parser("verify", help="Verify a case directory")
@@ -1096,6 +1150,9 @@ def main():
             args.bundle_path,
             expected_fingerprint=args.expect_fingerprint,
             check_evidence=not args.skip_evidence,
+            tsa_ca_file=args.tsa_ca_file,
+            tsa_policy=args.tsa_policy,
+            tsa_digest=args.tsa_digest,
         )
         for check in result["steps"]:
             level = {"passed": "GREEN", "warning": "YELLOW", "info": "INFO", "failed": "RED"}.get(check["status"], "INFO")

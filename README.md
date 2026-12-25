@@ -4,6 +4,8 @@
 
 <h1 align="center">XtractR</h1>
 
+> **Project identity:** XtractR remains an Android-first, evidence-preserving extraction pipeline: source ingest/baseline → artifact parsing → timeline/report → signed, independently verifiable export. Broader platform plugins are optional extensions; they do not replace that original workflow. The original `orchestrator/` code is restored here (including UCO/custody/lifecycle reporting) for compatibility. Its legacy signing interface now requires a passphrase and stores encrypted private keys. Current production flows should continue using `core/` and `core.crypto.IdentityManager`.
+
 <p align="center">
   <strong>Digital Forensics Evidence Extraction Engine</strong><br/>
   <em>Cryptographically sealed artifact extraction pipeline for Android devices</em>

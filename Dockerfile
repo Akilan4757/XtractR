@@ -40,8 +40,10 @@ FROM deps AS app
 # Copy application code
 COPY core/ ./core/
 COPY plugins/ ./plugins/
+COPY gui/ ./gui/
+COPY orchestrator/ ./orchestrator/
 COPY tests/ ./tests/
-COPY main.py xtractr_verify.py Makefile ./
+COPY main.py run_gui.py xtractr_verify.py Makefile ./
 
 # Create non-root user for security
 RUN useradd --create-home --shell /bin/bash xtractr && \

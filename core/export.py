@@ -1,4 +1,4 @@
-﻿import os
+import os
 import json
 import base64
 import zipfile
@@ -159,10 +159,14 @@ class ExportManager:
                 f.write(canonical_json(seal_data))
             # RFC 3161 request bound to canonical signed seal bytes.
             tsa_token_path = os.path.join(self.case_dir, "seal_tsa.tsr")
+            tsa_request_path = os.path.join(self.case_dir, "seal_tsa.tsq")
             try:
-                tsa_token = TSAClient().request_timestamp(canonical_json(seal_data))
+                tsa_client = TSAClient()
+                tsa_token = tsa_client.request_timestamp(canonical_json(seal_data))
                 if tsa_token:
                     TSAClient.save_token(tsa_token, tsa_token_path)
+                    with open(tsa_request_path, "wb") as request_file:
+                        request_file.write(tsa_client.request_der)
                 else:
                     logger.warning("External TSA timestamp unavailable")
             except Exception as e:
@@ -199,7 +203,7 @@ class ExportManager:
                 files_to_pack.extend([corr_basename, corr_basename + ".sig"])
 
             if os.path.exists(tsa_token_path):
-                files_to_pack.append("seal_tsa.tsr")
+                files_to_pack.extend(["seal_tsa.tsr", "seal_tsa.tsq"])
 
             # Copy public key
             pub_key_src = self.identity.public_key_path
@@ -261,7 +265,7 @@ class ExportManager:
                 "seal.json", "seal.json.sig",
                 "case.db.sig", "report.html.sig",
                 "correlation.json.sig", "investigator.pub",
-                "investigator.crt", "seal_tsa.tsr",
+                "investigator.crt", "seal_tsa.tsr", "seal_tsa.tsq",
                 "manifest.json", "manifest.json.sig"
             ]
             ledger_basename = os.path.basename(self.db.get_ledger_path())

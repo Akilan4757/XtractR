@@ -22,6 +22,17 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
+    # Do not accidentally publish an unauthenticated forensic workstation.
+    from ipaddress import ip_address
+    try:
+        remote_bind = not ip_address(args.host).is_loopback
+    except ValueError:
+        remote_bind = args.host not in ("localhost",)
+    if remote_bind and len(os.environ.get("XTRACTR_GUI_TOKEN", "")) < 32:
+        parser.error("non-loopback binds require XTRACTR_GUI_TOKEN (at least 32 random characters)")
+    if args.debug and remote_bind:
+        parser.error("--debug is forbidden on non-loopback binds")
+
     app = create_app(cases_root=args.cases_root)
 
     print(f"""

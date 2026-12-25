@@ -7,6 +7,7 @@ Sends a SHA-256 digest to a trusted TSA and receives a signed timestamp token.
 import hashlib
 import logging
 import os
+import secrets
 from typing import Optional
 
 logger = logging.getLogger("xtractr.tsa")
@@ -23,6 +24,8 @@ class TSAClient:
 
     def __init__(self, tsa_url: str = DEFAULT_TSA_URL):
         self.tsa_url = tsa_url
+        self.request_der = None
+        self.nonce = None
 
     def request_timestamp(self, data: bytes) -> Optional[bytes]:
         """
@@ -38,7 +41,9 @@ class TSAClient:
 
             # Build a minimal RFC 3161 TimeStampReq (DER-encoded ASN.1)
             # This is a simplified construction for the most common TSA format
-            tsq = self._build_timestamp_request(digest)
+            self.nonce = secrets.randbits(128) or 1
+            tsq = self._build_timestamp_request(digest, self.nonce)
+            self.request_der = tsq
 
             req = urllib.request.Request(
                 self.tsa_url,
@@ -63,7 +68,7 @@ class TSAClient:
             logger.warning(f"TSA_UNREACHABLE: {e} — continuing in degraded mode (no external time anchor)")
             return None
 
-    def _build_timestamp_request(self, digest: bytes) -> bytes:
+    def _build_timestamp_request(self, digest: bytes, nonce: int = None) -> bytes:
         """
         Build a minimal RFC 3161 TimeStampReq for SHA-256.
         DER-encoded ASN.1 structure.
@@ -86,8 +91,17 @@ class TSAClient:
         # CertReq BOOLEAN TRUE
         cert_req = bytes([0x01, 0x01, 0xFF])
 
+        # RFC 3161 nonce is an INTEGER. DER requires a leading zero when the
+        # high bit is set, and minimal integer encoding (no redundant zeros).
+        nonce_field = b""
+        if nonce is not None:
+            raw = nonce.to_bytes(max(1, (nonce.bit_length() + 7) // 8), "big")
+            if raw[0] & 0x80:
+                raw = b"\x00" + raw
+            nonce_field = bytes([0x02, len(raw)]) + raw
+
         # TimeStampReq SEQUENCE
-        body = version + msg_imprint + cert_req
+        body = version + msg_imprint + nonce_field + cert_req
         tsq = bytes([0x30, len(body)]) + body
 
         return tsq
